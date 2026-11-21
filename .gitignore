@@ -4,3 +4,11 @@ target/
 target
 .mooncakes/
 .moonagent/
+# demo build artifact (regenerate: moon build --target js cmd/hello)
+cmd/hello/hello.js
+.repos/
+# drag demo build artifact (regenerate: moon build --target js cmd/drag)
+cmd/drag/drag.js
+cmd/kanban/kanban.js
+cmd/bench/bench.js
+cmd/glass/glass.js

@@ -1,5 +1,0 @@
-// import {
-//   "allenli178/moon-stage" @lib,
-// }
-
-pkgtype(kind: "executable")

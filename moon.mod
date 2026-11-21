@@ -15,12 +15,12 @@ version = "0.1.0"
 
 readme = "README.mbt.md"
 
-repository = ""
+repository = "https://gitcode.com/allenli178/moon-stage"
 
 license = "Apache-2.0"
 
-keywords = []
+keywords = [ "html-in-canvas", "canvas", "scene-graph", "webgpu", "ui" ]
 
-preferred_target = "wasm"
+preferred_target = "js"
 
-description = ""
+description = "Type-safe HTML-in-Canvas scene graph for MoonBit: pure scheduling core, thin browser FFI, canvas and DOM-overlay runners, property-tested geometry sync"
