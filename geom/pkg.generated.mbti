@@ -1,0 +1,73 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "allenli178/moon-stage/geom"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(@debug.Debug)
+pub(all) struct Mat3 {
+  a : Double
+  b : Double
+  c : Double
+  d : Double
+  e : Double
+  f : Double
+}
+pub fn Mat3::apply(Self, Vec2) -> Vec2
+pub fn Mat3::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn Mat3::determinant(Self) -> Double
+pub fn Mat3::identity() -> Self
+pub fn Mat3::inverse(Self) -> Self?
+pub fn Mat3::mul(Self, Self) -> Self
+pub fn Mat3::opt_approx_eq(Self?, Self?, eps? : Double) -> Bool
+pub fn Mat3::rotate(Double) -> Self
+pub fn Mat3::scale(Double, Double) -> Self
+pub fn Mat3::shear(Double) -> Self
+pub fn Mat3::to_fixed_array(Self) -> FixedArray[Double]
+pub fn Mat3::translate(Double, Double) -> Self
+
+#derive(@debug.Debug)
+pub(all) struct Rect {
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+pub fn Rect::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn Rect::border_box(origin~ : Vec2, size~ : Size) -> Self
+pub fn Rect::intersects(Self, Self) -> Bool
+pub fn Rect::new(x~ : Double, y~ : Double, width~ : Double, height~ : Double) -> Self
+pub fn Rect::opt_approx_eq(Self?, Self?, eps? : Double) -> Bool
+pub fn Rect::scaled_by(Self, Double) -> Self
+pub fn Rect::to_fixed_array(Self) -> FixedArray[Double]
+pub fn Rect::transform_aabb(Self, Mat3) -> Self
+
+#derive(@debug.Debug)
+pub(all) struct Size {
+  width : Double
+  height : Double
+}
+pub fn Size::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn Size::new(width~ : Double, height~ : Double) -> Self
+
+#derive(@debug.Debug)
+pub(all) struct Vec2 {
+  x : Double
+  y : Double
+}
+pub fn Vec2::add(Self, Self) -> Self
+pub fn Vec2::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn Vec2::lerp(Self, Self, Double) -> Self
+pub fn Vec2::new(x~ : Double, y~ : Double) -> Self
+pub fn Vec2::scale(Self, Double) -> Self
+pub fn Vec2::sub(Self, Self) -> Self
+
+// Type aliases
+
+// Traits

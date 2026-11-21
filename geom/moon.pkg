@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/math",
+}
+
+import {
+  "allenli178/moon-stage/internal/fuzz",
+} for "test"
