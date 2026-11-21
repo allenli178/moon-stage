@@ -1,1 +1,175 @@
-# allenli178/moon-stage
+# moon-stage
+
+Type-safe **HTML-in-Canvas** scene graph for MoonBit — the first MoonBit
+package wrapping the [WICG HTML-in-Canvas API](https://github.com/WICG/html-in-canvas)
+(Chrome origin trial, `chrome://flags/#canvas-draw-element`).
+
+Real DOM stays real: text remains searchable (Ctrl+F), inputs focusable,
+content accessible — while the scene graph decides where and how every
+element is painted into `<canvas content="drawable">`.
+
+## Architecture
+
+```
+geom     Mat3/Vec2/Rect — pure 2D affine math, DOMMatrix-aligned
+core     SceneNode ADT + plan_paint — PURE scheduler, zero FFI
+driver   extern "js" FFI shell (drawElementImage, updateElementGeometry,
+         paint/pointer/wheel/resize bridges, feature detection)
+stage    Stage facade — mount/set_scene/set_props/hit_test
+fallback OverlayStage — the SAME PaintPlan executed as DOM overlay
+         (CSS transforms) for browsers without the API
+```
+
+The scheduler is a pure function `(Scene, Viewport) -> PaintPlan`. Plans are
+plain data, which makes them property-testable without a browser, runnable by
+two backends (canvas snapshots / DOM overlay), and reviewable as a formal API
+via generated `.mbti` interfaces.
+
+## Quick start
+
+```bash
+moon add allenli178/moon-stage
+```
+
+### Build a scene and schedule a frame
+
+```mbt check
+///|
+test {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(size={ width: 200.0, height: 80.0, }),
+  )
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::translate(40.0, 30.0), [card]),
+  )
+  let plan = scene.plan_paint({
+    size: { width: 800.0, height: 600.0, },
+    dpr: 2.0,
+  })
+  debug_inspect(plan.ops.length(), content="1")
+  match plan.ops[0] {
+    @core.DrawElement(dest~, ..) =>
+      debug_inspect(dest, content="{ x: 80, y: 60, width: 400, height: 160 }")
+    _ => fail("expected DrawElement")
+  }
+}
+```
+
+Destination rects come out in canvas grid (device pixel) coordinates; the
+scheduler keeps `canvasTransform` values in canvas CSS pixel space per the
+spec. The 2D path lets the browser auto-sync geometry (hit testing + a11y),
+so a plain card needs only one `DrawElement` op.
+
+### Transforms compose child-first
+
+```mbt check
+///|
+test {
+  let m = @geom.Mat3::translate(3.0, 4.0).mul(@geom.Mat3::scale(2.0, 2.0))
+  let p = m.apply({ x: 1.0, y: 1.0, })
+  assert_true(p.approx_eq({ x: 5.0, y: 6.0, }))
+}
+```
+
+### Dragging: replace props, get geometry sync for free
+
+```mbt check
+///|
+test {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(
+      size={ width: 50.0, height: 30.0, },
+      transform=@geom.Mat3::translate(10.0, 20.0),
+      preserve_hit_order=true,
+    ),
+  )
+  guard card.id() is Some(id) else { fail("html node has id") }
+  let scene = @core.Scene::new(root=card)
+  let viewport : @core.Viewport = {
+    size: { width: 400.0, height: 300.0, },
+    dpr: 2.0,
+  }
+  // Frame 1 marks everything dirty: preserve_hit_order nodes get an
+  // explicit UpdateGeometry (canvasTransform in CSS px) + a draw with
+  // preserveElementGeometry=true, so their hit-stack position survives.
+  let plan1 = scene.plan_paint(viewport)
+  debug_inspect(plan1.ops.length(), content="2")
+  // Frame 2 is clean: draw only — hit-stack position preserved.
+  debug_inspect(scene.plan_paint(viewport).ops.length(), content="1")
+  // Moving the card re-dirties it:
+  let _ = scene.replace_props(
+    id,
+    @core.HtmlProps::make(
+      size={ width: 50.0, height: 30.0, },
+      transform=@geom.Mat3::translate(30.0, 40.0),
+      preserve_hit_order=true,
+    ),
+  )
+  debug_inspect(scene.plan_paint(viewport).ops.length(), content="2")
+}
+```
+
+## Browser wiring (demo)
+
+```mbt nocheck
+let stage = @stage.Stage::mount(canvas) // feature detection + RO wiring
+stage.bind(id~, element=form)           // NodeId -> drawable element
+stage.set_scene(root~)                  // marks dirty, paints, requestPaint
+stage.set_props(id~, props~)            // drag/scale hot path
+stage.hit_test({ x, y })                // local hit model (front-most first)
+```
+
+DOM mutations belong in input handlers, never inside `paint` (they apply on
+the NEXT rendering update per the spec) — `set_props` repaints synchronously
+and forces `requestPaint` because a transform change does not alter the
+element snapshot.
+
+## Demos (js target, served over http)
+
+| demo | command | shows |
+|---|---|---|
+| hello | `moon build --target js cmd/hello` | form painted into canvas, input stays live |
+| drag | `moon build --target js cmd/drag` | pointer drag + wheel scale, scripted selftest |
+| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, group drag, Ctrl+F, selection via CSS class; `?selftest=1` `?diff=1` `?hit=1` |
+| bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
+| glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
+
+Enable `chrome://flags/#canvas-draw-element` (or register an origin-trial
+token; trial covers Chrome ≤ 154) and serve over http.
+
+## Verification matrix
+
+| # | invariant | where |
+|---|---|---|
+| I1 | plan == hand derivation; deterministic | pure MoonBit, 27 tests |
+| I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
+| I3 | hit stack == reverse paint order | pure MoonBit |
+| I4 | browser `getElementTransform` == derived CSS transform (8/8 cards) | headless Edge |
+| I5 | manual `updateElementGeometry` -> `getBoundingClientRect` match; also on the animated WebGPU path (I5-3D) | headless Edge |
+| I6 | trusted pointer events pierce into the drawable subtree | probe in place — PENDING on Edg 158 |
+
+Differential test: the same scene runs through BOTH backends (canvas
+snapshots and DOM overlay); element positions agree 4/4, before and after a
+drag (`kanban/?diff=1`).
+
+Benchmark (real-clock, CDP, headless Edge): 1000 cards = 0.8 ms/frame
+(1000 `drawElementImage` + full replan, fps capped at 60), cold start
+8.7 ms; 5000 cards = 20 ms/frame, cold start 17.4 ms. Artifact size: kanban
+demo 20.5 KB gzipped, no runtime dependencies.
+
+## Known boundaries
+
+- `extern "js"` is js-backend-only in the current toolchain; `geom`/`core`
+  are backend-agnostic and compile under wasm-gc/native.
+- Edg 158: trusted events stop at the canvas (hit-test piercing pending —
+  I6), and the element-texture path requires a paint record that a
+  webgpu-context canvas cannot obtain yet (the glass demo degrades to
+  geometry-sync-only and reports this precisely).
+- `preserveHitTestOrder` semantics are modeled and emitted, but the local
+  hit model assumes frame-fresh ordering.
+
+## License
+
+Apache-2.0

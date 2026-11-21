@@ -1,0 +1,6 @@
+import {
+  "allenli178/moon-stage/geom",
+  "allenli178/moon-stage/core",
+}
+
+warnings = "-unused_package"
