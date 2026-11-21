@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage hello — HTML-in-Canvas</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 24px;
+        background: #fafafa;
+        color: #222;
+      }
+      #stage {
+        width: 480px;
+        height: 280px;
+        border: 1px solid #bbb;
+        border-radius: 8px;
+        background: #fff;
+        display: block;
+      }
+      /* The drawable card lives INSIDE the canvas element as real DOM:
+         the browser lays it out, keeps it accessible and searchable. */
+      #stage form {
+        display: block;
+        margin: 0;
+        padding: 12px 16px;
+        background: #eef4ff;
+        border: 1px solid #b6c8ee;
+        border-radius: 8px;
+        width: 260px;
+      }
+      #stage label {
+        font: 600 13px system-ui, sans-serif;
+        display: block;
+        margin-bottom: 6px;
+      }
+      #stage input {
+        font: 14px system-ui, sans-serif;
+        padding: 6px 8px;
+        border: 1px solid #b6c8ee;
+        border-radius: 6px;
+        width: 220px;
+      }
+      code {
+        background: #eee;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>moon-stage hello</h1>
+    <p>
+      A MoonBit (wasm/js) scene graph schedules real DOM into
+      <code>&lt;canvas content="drawable"&gt;</code> via
+      <code>drawElementImage</code>. The form below is painted inside the
+      canvas yet remains a live DOM element — try typing into it.
+    </p>
+    <p>
+      If nothing appears inside the canvas, enable
+      <code>chrome://flags/#canvas-draw-element</code> and reload.
+    </p>
+    <canvas id="stage" content="drawable">
+      <form drawable id="card">
+        <label for="name">name:</label>
+        <input id="name" value="moonbit" />
+      </form>
+    </canvas>
+    <p id="status">booting…</p>
+    <p id="probe"></p>
+    <!-- Built with: moon build --target js cmd/hello
+         then copy hello.js next to this file and serve over http. -->
+    <script>
+      // Mirror the MoonBit demo's console_log into the page for self-checks.
+      const statusEl = document.getElementById('status')
+      const orig = console.log.bind(console)
+      console.log = (...args) => {
+        statusEl.textContent = args.join(' ')
+        orig(...args)
+      }
+      document.getElementById('probe').textContent =
+        'plainjs: #stage=' + (document.querySelector('#stage')?.tagName ?? 'null') +
+        ' form=' + (document.querySelector('#stage form')?.tagName ?? 'null')
+    </script>
+    <script type="module" src="./hello.js"></script>
+  </body>
+</html>
