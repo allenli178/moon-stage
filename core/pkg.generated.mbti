@@ -1,0 +1,80 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "allenli178/moon-stage/core"
+
+import {
+  "allenli178/moon-stage/geom",
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(@debug.Debug)
+pub(all) struct HtmlProps {
+  size : @geom.Size
+  transform : @geom.Mat3
+  z : Double
+  clip : @geom.Rect?
+  preserve_hit_order : Bool
+}
+pub fn HtmlProps::make(size~ : @geom.Size, transform? : @geom.Mat3, z? : Double, clip? : @geom.Rect?, preserve_hit_order? : Bool) -> Self
+pub fn HtmlProps::with_transform(Self, @geom.Mat3) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct NodeId {
+  value : Int32
+}
+
+#derive(@debug.Debug)
+pub(all) struct PaintPlan {
+  ops : Array[PlanOp]
+  hit_stack : Array[NodeId]
+}
+pub fn PaintPlan::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn PaintPlan::draw_order(Self) -> Array[NodeId]
+
+#derive(@debug.Debug)
+pub(all) enum PlanOp {
+  DrawElement(id~ : NodeId, dest~ : @geom.Rect, src~ : @geom.Rect?, preserve_geometry~ : Bool)
+  UpdateGeometry(id~ : NodeId, transform~ : @geom.Mat3?, clip~ : @geom.Rect?, preserve_hit_order~ : Bool)
+  ClearGeometry(id~ : NodeId)
+}
+pub fn PlanOp::approx_eq(Self, Self, eps? : Double) -> Bool
+
+#derive(@debug.Debug)
+pub struct Scene {
+  // private fields
+}
+pub fn Scene::new(root~ : SceneNode) -> Self
+pub fn Scene::plan_paint(Self, Viewport) -> PaintPlan
+pub fn Scene::props(Self, NodeId) -> HtmlProps?
+pub fn Scene::replace_props(Self, NodeId, HtmlProps) -> Bool
+pub fn Scene::size(Self) -> Int32
+
+#derive(@debug.Debug)
+pub struct SceneBuilder {
+  // private fields
+}
+pub fn SceneBuilder::group(@geom.Mat3, Array[SceneNode]) -> SceneNode
+pub fn SceneBuilder::html(Self, HtmlProps) -> SceneNode
+pub fn SceneBuilder::new() -> Self
+
+#derive(@debug.Debug)
+pub(all) enum SceneNode {
+  Html(id~ : NodeId, props~ : HtmlProps)
+  Group(m~ : @geom.Mat3, children~ : Array[SceneNode])
+}
+pub fn SceneNode::count_html(Self) -> Int32
+pub fn SceneNode::id(Self) -> NodeId?
+
+#derive(@debug.Debug)
+pub(all) struct Viewport {
+  size : @geom.Size
+  dpr : Double
+}
+
+// Type aliases
+
+// Traits

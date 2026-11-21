@@ -1,0 +1,107 @@
+///|
+/// One unit of per-frame work emitted by `Scene::plan_paint`. Pure data:
+/// runners (real canvas / DOM overlay fallback) execute plans without
+/// inspecting the scene, which is what makes the scheduler property-testable.
+#derive(Debug)
+pub(all) enum PlanOp {
+  /// Draws the element's latest snapshot into the 2D context at `dest`
+  /// (canvas grid / device pixels). With `preserve_geometry=false` the
+  /// browser also runs `updateElementGeometry` so hit testing and a11y
+  /// geometry stay in sync.
+  DrawElement(
+    id~ : NodeId,
+    dest~ : @geom.Rect,
+    src~ : @geom.Rect?,
+    preserve_geometry~ : Bool,
+  )
+  /// Manual geometry sync: sets `canvasTransform` (canvas CSS pixel space,
+  /// `None` = keep the browser-derived value) and optionally `canvasClip`.
+  /// Mandatory on WebGL/WebGPU paths and for `preserveHitTestOrder`/clip
+  /// management on the 2D path.
+  UpdateGeometry(
+    id~ : NodeId,
+    transform~ : @geom.Mat3?,
+    clip~ : @geom.Rect?,
+    preserve_hit_order~ : Bool,
+  )
+  /// Clears all canvas geometry state for the element.
+  ClearGeometry(id~ : NodeId)
+}
+
+///|
+/// The per-frame work plan. `hit_stack` lists element ids front-most first,
+/// mirroring the canvas hit-test stack semantics where later
+/// `updateElementGeometry` placement sits on top.
+#derive(Debug)
+pub(all) struct PaintPlan {
+  ops : Array[PlanOp]
+  hit_stack : Array[NodeId]
+}
+
+///|
+pub fn PlanOp::approx_eq(
+  self : Self,
+  other : PlanOp,
+  eps~ : Double = 1.0e-9,
+) -> Bool {
+  match (self, other) {
+    (
+      DrawElement(id~, dest~, src~, preserve_geometry~),
+      DrawElement(id=id2, dest=dest2, src=src2, preserve_geometry=pg2),
+    ) =>
+      id == id2 &&
+      preserve_geometry == pg2 &&
+      dest.approx_eq(dest2, eps~) &&
+      @geom.Rect::opt_approx_eq(src, src2, eps~)
+    (
+      UpdateGeometry(id~, transform~, clip~, preserve_hit_order~),
+      UpdateGeometry(id=id2, transform=t2, clip=clip2, preserve_hit_order=ph2),
+    ) =>
+      id == id2 &&
+      preserve_hit_order == ph2 &&
+      @geom.Mat3::opt_approx_eq(transform, t2, eps~) &&
+      @geom.Rect::opt_approx_eq(clip, clip2, eps~)
+    (ClearGeometry(id~), ClearGeometry(id=id2)) => id == id2
+    (_, _) => false
+  }
+}
+
+///|
+/// Structural comparison with float tolerance, for tests and for detecting
+/// no-op frames.
+pub fn PaintPlan::approx_eq(
+  self : Self,
+  other : PaintPlan,
+  eps~ : Double = 1.0e-9,
+) -> Bool {
+  if self.ops.length() != other.ops.length() {
+    return false
+  }
+  if self.hit_stack.length() != other.hit_stack.length() {
+    return false
+  }
+  for i, op in self.ops {
+    if !op.approx_eq(other.ops[i], eps~) {
+      return false
+    }
+  }
+  for i, id in self.hit_stack {
+    if !(id == other.hit_stack[i]) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// The ids of elements drawn this frame, in paint order (back-to-front).
+pub fn PaintPlan::draw_order(self : Self) -> Array[NodeId] {
+  let ids : Array[NodeId] = []
+  for op in self.ops {
+    match op {
+      DrawElement(id~, ..) => ids.push(id)
+      _ => ()
+    }
+  }
+  ids
+}
