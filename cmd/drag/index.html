@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage drag — HTML-in-Canvas</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 24px;
+        background: #fafafa;
+        color: #222;
+      }
+      #stage {
+        width: 640px;
+        height: 420px;
+        background: #fff;
+        border-radius: 8px;
+        display: block;
+        touch-action: none;
+      }
+      /* The drawable cards live INSIDE the canvas element as real DOM. Their
+         in-canvas DOM layout is irrelevant — the scene graph decides where
+         each snapshot is drawn. */
+      #stage form {
+        display: block;
+        margin: 0;
+        padding: 10px 14px;
+        border-radius: 8px;
+        width: 200px;
+      }
+      #card0 {
+        background: #eef4ff;
+        border: 1px solid #b6c8ee;
+      }
+      #card1 {
+        background: #eefcf1;
+        border: 1px solid #b4dfc0;
+      }
+      #card2 {
+        background: #fdf2ee;
+        border: 1px solid #e3c0b4;
+      }
+      #stage label {
+        font: 600 12px system-ui, sans-serif;
+        display: block;
+        margin-bottom: 4px;
+      }
+      #stage input {
+        font: 13px system-ui, sans-serif;
+        padding: 5px 8px;
+        border: 1px solid #c8c8c8;
+        border-radius: 6px;
+        width: 170px;
+      }
+      #status,
+      #probe {
+        font: 12px ui-monospace, monospace;
+        color: #666;
+        margin: 8px 0 0;
+      }
+      code {
+        background: #eee;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>moon-stage drag</h1>
+    <p>
+      Cards are painted into <code>&lt;canvas content="drawable"&gt;</code> by
+      the MoonBit scene graph. <strong>Drag a card with the pointer; wheel
+      over a card to scale it.</strong> The inputs stay live — type into them.
+    </p>
+    <canvas id="stage" content="drawable">
+      <form drawable id="card0">
+        <label for="t0">alpha</label>
+        <input id="t0" value="drag me" />
+      </form>
+      <form drawable id="card1">
+        <label for="t1">beta</label>
+        <input id="t1" value="z: 1" />
+      </form>
+      <form drawable id="card2">
+        <label for="t2">gamma</label>
+        <input id="t2" value="z: 2" />
+      </form>
+    </canvas>
+    <p id="status">booting…</p>
+    <p id="probe"></p>
+    <script>
+      // Self-check mirrors: MoonBit console_log -> #status; native DOM probe
+      // -> #probe. With ?selftest, a scripted pointer+wheel sequence drives
+      // the drag pipeline for headless acceptance.
+      const statusEl = document.getElementById('status')
+      const orig = console.log.bind(console)
+      const logLines = []
+      console.log = (...args) => {
+        statusEl.textContent = args.join(' ')
+        logLines.push(args.join(' '))
+        if (logLines.length > 12) {
+          logLines.shift()
+        }
+        document.getElementById('probe').textContent = logLines.join(' | ')
+        orig(...args)
+      }
+      const c = document.getElementById('stage')
+      document.getElementById('probe').textContent =
+        'plainjs: stage=' + (c.tagName ?? 'null') +
+        ' card0=' + (document.querySelector('#card0')?.tagName ?? 'null')
+      window.addEventListener('error', (e) => {
+        document.getElementById('probe').textContent +=
+          ' | ERR: ' + e.message + ' @' + (e.filename ?? '') + ':' + e.lineno
+      })
+      c.addEventListener('pointerdown', () => {
+        document.getElementById('probe').textContent += ' | js-saw-pointerdown'
+      })
+      if (location.search.includes('selftest')) {
+        document.getElementById('probe').textContent =
+          'selftest armed, search=' + location.search
+        setTimeout(() => {
+          document.getElementById('probe').textContent +=
+            ' | fired rect=' + JSON.stringify(c.getBoundingClientRect())
+          const r = c.getBoundingClientRect()
+          const ev = (type, dx, dy, extra) =>
+            c.dispatchEvent(
+              new PointerEvent(type, {
+                bubbles: true,
+                pointerId: 1,
+                button: 0,
+                clientX: r.left + dx,
+                clientY: r.top + dy,
+                ...extra,
+              }),
+            )
+          // card0 starts at (40,40): grab inside it, drag to (240,140),
+          // then wheel-zoom at the new position.
+          ev('pointerdown', 60, 60)
+          ev('pointermove', 160, 100)
+          ev('pointermove', 260, 160)
+          ev('pointerup', 260, 160)
+          c.dispatchEvent(
+            new WheelEvent('wheel', {
+              bubbles: true,
+              cancelable: true,
+              deltaY: -120,
+              clientX: r.left + 300,
+              clientY: r.top + 180,
+            }),
+          )
+        }, 300)
+      }
+    </script>
+    <!-- Built with: moon build --target js cmd/drag
+         then copy drag.js next to this file and serve over http. -->
+    <script type="module" src="./drag.js"></script>
+  </body>
+</html>
