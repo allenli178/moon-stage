@@ -1,0 +1,36 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "allenli178/moon-stage/stage"
+
+import {
+  "allenli178/moon-stage/core",
+  "allenli178/moon-stage/driver",
+  "allenli178/moon-stage/geom",
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror StageError {
+  Context2dUnavailable
+  HtmlInCanvasUnavailable
+}
+
+// Types and methods
+pub struct Stage {
+  // private fields
+}
+pub fn Stage::bind(Self, id~ : @core.NodeId, element~ : @driver.Element) -> Unit
+pub fn Stage::dest_of(Self, @core.NodeId) -> @geom.Rect?
+pub fn Stage::hit_test(Self, @geom.Vec2) -> @core.NodeId?
+pub fn Stage::mount(@driver.HtmlCanvasElement) -> Self raise
+pub fn Stage::props(Self, @core.NodeId) -> @core.HtmlProps?
+pub fn Stage::set_overlay_rect(Self, rect~ : @geom.Rect?) -> Unit
+pub fn Stage::set_props(Self, id~ : @core.NodeId, props~ : @core.HtmlProps) -> Bool
+pub fn Stage::set_scene(Self, root~ : @core.SceneNode) -> Unit
+pub fn Stage::viewport(Self) -> @core.Viewport
+
+// Type aliases
+
+// Traits

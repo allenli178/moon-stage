@@ -1,0 +1,229 @@
+///|
+/// `Stage::mount` failures.
+#derive(Debug)
+pub(all) suberror StageError {
+  /// The canvas already hosts another context type, or 2D is unavailable.
+  Context2dUnavailable
+  /// HTML-in-Canvas not enabled: needs an origin-trial token or
+  /// chrome://flags/#canvas-draw-element.
+  HtmlInCanvasUnavailable
+}
+
+///|
+/// The scene runtime: owns the DOM binding (`NodeId` -> `Element`), the
+/// current scene and viewport, and executes `PaintPlan`s on canvas paint
+/// events and viewport resizes.
+///
+/// Timing contract (per the WICG explainer): DOM mutations made inside the
+/// paint callback apply only on the NEXT rendering update, so this runner
+/// never mutates the DOM there. Callers mutate the scene from input
+/// handlers via `set_scene`/`set_props`, which repaint synchronously and
+/// force `requestPaint` (the element snapshot itself is unchanged by a
+/// move, so the browser would not fire `paint` on its own).
+pub struct Stage {
+  priv canvas : @driver.HtmlCanvasElement
+  priv ctx : @driver.CanvasRenderingContext2D
+  priv elements : Map[Int32, @driver.Element]
+  priv mut scene : @core.Scene
+  priv mut viewport : @core.Viewport
+  /// Device-pixel dest rects of the last executed plan, keyed by NodeId
+  /// value — the local hit-test model.
+  priv mut dests : Map[Int32, @geom.Rect]
+  /// Front-most first ids of the last executed plan.
+  priv mut hit_stack : Array[@core.NodeId]
+  /// Runner chrome drawn after elements each frame (rubber-band selection),
+  /// in CSS pixels.
+  priv mut overlay_rect : @geom.Rect?
+}
+
+///|
+/// Mounts a stage on a canvas element: checks the 2D context and the
+/// HTML-in-Canvas API, installs the paint handler, and wires a
+/// `device-pixel-content-box` resize observer that sizes the canvas grid
+/// and tracks the device scale factor.
+pub fn Stage::mount(canvas : @driver.HtmlCanvasElement) -> Stage raise {
+  guard canvas.get_context_2d() is Some(ctx) else {
+    raise StageError::Context2dUnavailable
+  }
+  if !@driver.supports_html_in_canvas(canvas) {
+    raise StageError::HtmlInCanvasUnavailable
+  }
+  canvas.set_content_drawable()
+  let box = canvas.as_element().measure_box()
+  let elements : Map[Int32, @driver.Element] = Map([])
+  let dests : Map[Int32, @geom.Rect] = Map([])
+  let stage : Stage = {
+    canvas,
+    ctx,
+    elements,
+    scene: @core.Scene::new(
+      root=@core.SceneBuilder::group(@geom.Mat3::identity(), []),
+    ),
+    viewport: { size: { width: box[0], height: box[1], }, dpr: 1.0, },
+    dests,
+    hit_stack: [],
+    overlay_rect: None,
+  }
+  canvas.set_onpaint(() => stage.repaint())
+  let _ = @driver.observe_device_pixels(canvas, (w_dev, h_dev) => {
+    canvas.set_grid_size(w_dev.to_int(), h_dev.to_int())
+    stage.sync_viewport()
+  })
+  stage
+}
+
+///|
+/// Re-reads the CSS box and device grid, updates the viewport (size + dpr)
+/// and repaints. Invoked by the resize observer installed in `mount`.
+fn Stage::sync_viewport(self : Self) -> Unit {
+  let css = self.canvas.as_element().measure_box()
+  let grid = self.canvas.get_grid_size()
+  let dpr = if css[0] > 0.0 { grid[0].to_double() / css[0] } else { 1.0 }
+  self.viewport = { size: { width: css[0], height: css[1], }, dpr, }
+  self.repaint()
+}
+
+///|
+/// Executes the current plan: optional explicit geometry updates, then one
+/// scaled draw per element. Canvas drawing only — no DOM mutations.
+fn Stage::repaint(self : Self) -> Unit {
+  let plan = self.scene.plan_paint(self.viewport)
+  self.ctx.reset()
+  let dests : Map[Int32, @geom.Rect] = Map([])
+  for op in plan.ops {
+    match op {
+      @core.DrawElement(id~, dest~, src=_, preserve_geometry~) => {
+        guard self.elements.get(id.value) is Some(el) else { continue }
+        self.ctx.draw_element_image_sized_opts(
+          el,
+          dest.x,
+          dest.y,
+          dest.width,
+          dest.height,
+          preserve_geometry,
+        )
+        dests[id.value] = dest
+      }
+      @core.UpdateGeometry(id~, transform~, clip~, preserve_hit_order~) => {
+        guard self.elements.get(id.value) is Some(el) else { continue }
+        let m = match transform {
+          Some(t) => t.to_fixed_array()
+          None => FixedArray::make(0, 0.0)
+        }
+        let clip = match clip {
+          Some(r) => r.to_fixed_array()
+          None => FixedArray::make(0, 0.0)
+        }
+        self.canvas.update_element_geometry(el, m, clip, preserve_hit_order)
+      }
+      @core.ClearGeometry(id~) => {
+        guard self.elements.get(id.value) is Some(el) else { continue }
+        self.canvas.clear_element_geometry(el)
+      }
+    }
+  }
+  self.dests = dests
+  self.hit_stack = plan.hit_stack
+  match self.overlay_rect {
+    Some(r) => {
+      // Runner chrome: draw after elements so the rubber band reads on top.
+      let d = self.viewport.dpr
+      self.ctx.set_stroke_style("#4a90d9")
+      self.ctx.set_fill_style("rgba(74, 144, 217, 0.12)")
+      self.ctx.set_line_width(1.0)
+      self.ctx.fill_rect(r.x * d, r.y * d, r.width * d, r.height * d)
+      self.ctx.stroke_rect(r.x * d, r.y * d, r.width * d, r.height * d)
+    }
+    None => ()
+  }
+}
+
+///|
+/// Registers the DOM element backing `id`. The element must be a `drawable`
+/// canvas descendant; drawing it before its first snapshot raises in the
+/// browser, so bind before the first paint.
+pub fn Stage::bind(
+  self : Self,
+  id~ : @core.NodeId,
+  element~ : @driver.Element,
+) -> Unit {
+  self.elements[id.value] = element
+}
+
+///|
+/// Replaces the whole scene tree; marks everything dirty, repaints and
+/// forces a paint event.
+pub fn Stage::set_scene(self : Self, root~ : @core.SceneNode) -> Unit {
+  self.scene = @core.Scene::new(root~)
+  self.repaint()
+  self.canvas.request_paint()
+}
+
+///|
+/// Replaces one node's props (drag/scale hot path): marks the node dirty,
+/// repaints and forces a paint event (a transform change does not alter the
+/// element snapshot, so the browser would not fire `paint` by itself).
+/// Returns false when `id` is not present in the scene.
+pub fn Stage::set_props(
+  self : Self,
+  id~ : @core.NodeId,
+  props~ : @core.HtmlProps,
+) -> Bool {
+  if self.scene.replace_props(id, props) {
+    self.repaint()
+    self.canvas.request_paint()
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Current props of `id` — read transforms during interaction.
+pub fn Stage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
+  self.scene.props(id)
+}
+
+///|
+/// Front-most element at a CSS-pixel canvas point, using the local model of
+/// the last executed plan (reverse paint order + dest-rect containment in
+/// device pixels). Matches the browser's auto-geometry hit stack for our
+/// draw order; `preserve_hit_order` subtleties are modeled in W3.
+pub fn Stage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
+  let dpr = self.viewport.dpr
+  let x = css.x * dpr
+  let y = css.y * dpr
+  for id in self.hit_stack {
+    guard self.dests.get(id.value) is Some(dest) else { continue }
+    if x >= dest.x &&
+      x <= dest.x + dest.width &&
+      y >= dest.y &&
+      y <= dest.y + dest.height {
+      return Some(id)
+    }
+  }
+  None
+}
+
+///|
+/// Device-pixel dest rect of `id` from the last executed plan (`None` when
+/// the element was not drawn). Callers divide by `viewport().dpr` for CSS
+/// pixels — e.g. browser-vs-model geometry comparisons.
+pub fn Stage::dest_of(self : Self, id : @core.NodeId) -> @geom.Rect? {
+  self.dests.get(id.value)
+}
+
+///|
+/// Current viewport (CSS size + device scale factor).
+pub fn Stage::viewport(self : Self) -> @core.Viewport {
+  self.viewport
+}
+
+///|
+/// Sets the runner chrome rectangle (rubber-band selection), CSS pixels.
+/// Drawn after elements on every repaint until cleared with `None`. Pure
+/// canvas state — no DOM mutation, no `requestPaint` needed.
+pub fn Stage::set_overlay_rect(self : Self, rect~ : @geom.Rect?) -> Unit {
+  self.overlay_rect = rect
+  self.repaint()
+}

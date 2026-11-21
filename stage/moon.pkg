@@ -1,0 +1,7 @@
+import {
+  "allenli178/moon-stage/core",
+  "allenli178/moon-stage/geom",
+  "allenli178/moon-stage/driver",
+}
+
+supported_targets = "js"
