@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage bench — HTML-in-Canvas</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 24px;
+        background: #fafafa;
+        color: #222;
+      }
+      #stage {
+        width: 900px;
+        height: 480px;
+        background: #fff;
+        border-radius: 8px;
+        display: block;
+      }
+      .bench-card {
+        box-sizing: border-box;
+        width: 140px;
+        height: 60px;
+        padding: 6px 10px;
+        background: #eef4ff;
+        border: 1px solid #b6c8ee;
+        border-radius: 6px;
+        font: 600 12px system-ui, sans-serif;
+        color: #345;
+      }
+      #status,
+      #probe {
+        font: 12px ui-monospace, monospace;
+        color: #666;
+        margin: 8px 0 0;
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>moon-stage bench</h1>
+    <p>
+      Throughput: N drawable cards created programmatically, one scene, one
+      card moved per logical frame (full replan + N
+      <code>drawElementImage</code> calls each frame). Use
+      <code>?n=1000</code> / <code>?n=5000</code>.
+    </p>
+    <canvas id="stage" content="drawable"></canvas>
+    <p id="status">booting…</p>
+    <p id="probe"></p>
+    <script>
+      const statusEl = document.getElementById('status')
+      const probeEl = document.getElementById('probe')
+      const orig = console.log.bind(console)
+      const logLines = []
+      console.log = (...args) => {
+        statusEl.textContent = args.join(' ')
+        logLines.push(args.join(' '))
+        if (logLines.length > 8) {
+          logLines.shift()
+        }
+        probeEl.textContent = logLines.join(' | ')
+        orig(...args)
+      }
+    </script>
+    <!-- Built with: moon build --target js cmd/bench
+         then copy bench.js next to this file and serve over http. -->
+    <script type="module" src="./bench.js"></script>
+  </body>
+</html>
