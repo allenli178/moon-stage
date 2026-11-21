@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage kanban — HTML-in-Canvas</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 24px;
+        background: #fafafa;
+        color: #222;
+      }
+      #board-wrap {
+        position: relative;
+        width: 680px;
+        height: 540px;
+      }
+      #stage {
+        width: 680px;
+        height: 540px;
+        background: #fff;
+        border-radius: 10px;
+        display: block;
+        touch-action: none;
+      }
+      #overlay {
+        /* fallback/diff backend: exactly stacked over the canvas */
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 680px;
+        height: 540px;
+        display: none;
+        background: #fbfbfd;
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      /* The drawable cards live INSIDE the canvas element as real DOM. */
+      #stage form {
+        display: block;
+        margin: 0;
+        padding: 8px 12px;
+        border-radius: 8px;
+        width: 180px;
+      }
+      #stage form.sel {
+        outline: 3px solid #f5a623;
+        outline-offset: 2px;
+      }
+      .todo > form {
+        background: #eef4ff;
+        border: 1px solid #b6c8ee;
+      }
+      .doing > form {
+        background: #eefcf1;
+        border: 1px solid #b4dfc0;
+      }
+      .done > form {
+        background: #fdf2ee;
+        border: 1px solid #e3c0b4;
+      }
+      #stage label,
+      #overlay label {
+        font: 600 12px system-ui, sans-serif;
+        display: block;
+        margin-bottom: 4px;
+      }
+      #stage input,
+      #overlay input {
+        font: 13px system-ui, sans-serif;
+        padding: 4px 8px;
+        border: 1px solid #c8c8c8;
+        border-radius: 6px;
+        width: 150px;
+      }
+      /* Overlay twins (differential mode only) — same box as #stage forms
+         so the differential test compares geometry, not chrome. */
+      #overlay form {
+        display: block;
+        margin: 0;
+        padding: 8px 12px;
+        border-radius: 8px;
+        width: 180px;
+        background: #eef4ff;
+      }
+      #status,
+      #probe {
+        font: 12px ui-monospace, monospace;
+        color: #666;
+        margin: 8px 0 0;
+        max-width: 680px;
+        overflow-wrap: anywhere;
+      }
+      code {
+        background: #eee;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>moon-stage kanban</h1>
+    <p>
+      A kanban board painted into
+      <code>&lt;canvas content="drawable"&gt;</code>. Drag cards; drag on
+      empty canvas for a rubber band; wheel to scale. The inputs are real —
+      <strong>type into them, focus them, and hit Ctrl+F to find
+      "scheduler"</strong>.
+    </p>
+    <div id="board-wrap">
+      <canvas id="stage" content="drawable">
+        <form drawable id="card0" class="todo">
+          <label for="i0">todo · spec ADT</label>
+          <input id="i0" value="scheduler design" />
+        </form>
+        <form drawable id="card1">
+          <label for="i1">todo · spec scheduler</label>
+          <input id="i1" value="plan_paint purity" />
+        </form>
+        <form drawable id="card2">
+          <label for="i2">todo · spec FFI</label>
+          <input id="i2" value="extern js safety" />
+        </form>
+        <form drawable id="card3">
+          <label for="i3">doing · impl geom</label>
+          <input id="i3" value="mat3 inverse" />
+        </form>
+        <form drawable id="card4">
+          <label for="i4">doing · impl core</label>
+          <input id="i4" value="dirty set" />
+        </form>
+        <form drawable id="card5">
+          <label for="i5">doing · impl driver</label>
+          <input id="i5" value="pointer capture" />
+        </form>
+        <form drawable id="card6">
+          <label for="i6">done · demo kanban</label>
+          <input id="i6" value="this board" />
+        </form>
+        <form drawable id="card7">
+          <label for="i7">done · demo fallback</label>
+          <input id="i7" value="overlay runner" />
+        </form>
+      </canvas>
+      <div id="overlay">
+        <form drawable id="twin0">
+          <label for="w0">twin · spec ADT</label>
+          <input id="w0" value="diff twin 0" />
+        </form>
+        <form drawable id="twin1">
+          <label for="w1">twin · spec scheduler</label>
+          <input id="w1" value="diff twin 1" />
+        </form>
+        <form drawable id="twin2">
+          <label for="w2">twin · impl geom</label>
+          <input id="w2" value="diff twin 2" />
+        </form>
+        <form drawable id="twin3">
+          <label for="w3">twin · impl core</label>
+          <input id="w3" value="diff twin 3" />
+        </form>
+      </div>
+    </div>
+    <p id="status">booting…</p>
+    <p id="probe"></p>
+    <script>
+      // Self-check mirrors: MoonBit console_log -> #status + cumulative
+      // #probe; a plain DOM probe for cross-checks; ?selftest=1 scripts a
+      // rubber-band select + group drag for headless acceptance.
+      const statusEl = document.getElementById('status')
+      const probeEl = document.getElementById('probe')
+      const orig = console.log.bind(console)
+      const logLines = []
+      console.log = (...args) => {
+        statusEl.textContent = args.join(' ')
+        logLines.push(args.join(' '))
+        if (logLines.length > 14) {
+          logLines.shift()
+        }
+        probeEl.textContent = logLines.join(' | ')
+        orig(...args)
+      }
+      const c = document.getElementById('stage')
+      const ov = document.getElementById('overlay')
+      const disp = (x, y) => {
+        const r = c.getBoundingClientRect()
+        return { clientX: r.left + x, clientY: r.top + y }
+      }
+      const pt = (type, x, y) =>
+        c.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, ...disp(x, y) }))
+      if (location.search.includes('selftest')) {
+        probeEl.textContent = 'selftest armed'
+        setTimeout(() => {
+          // Rubber band over the right column (empty start point), which
+          // must select card6 + card7; then a group drag of both.
+          pt('pointerdown', 500, 470)
+          pt('pointermove', 500, 300)
+          pt('pointermove', 660, 10)
+          pt('pointerup', 660, 10)
+          pt('pointerdown', 500, 150)
+          pt('pointermove', 530, 190)
+          pt('pointerup', 530, 190)
+        }, 300)
+      }
+    </script>
+    <!-- Built with: moon build --target js cmd/kanban
+         then copy kanban.js next to this file and serve over http. -->
+    <script type="module" src="./kanban.js"></script>
+  </body>
+</html>

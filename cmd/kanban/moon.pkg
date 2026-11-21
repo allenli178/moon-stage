@@ -1,0 +1,11 @@
+import {
+  "allenli178/moon-stage/core",
+  "allenli178/moon-stage/geom",
+  "allenli178/moon-stage/driver",
+  "allenli178/moon-stage/stage",
+  "allenli178/moon-stage/fallback",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "js"

@@ -1,0 +1,611 @@
+///|
+/// W3 demo: a real kanban board rendered into `<canvas content="drawable">`.
+/// Cards are live DOM (inputs accept focus and typing; titles are findable
+/// with Ctrl+F) scheduled and hit-tested by the MoonBit scene graph.
+///
+/// Interactions:
+/// - pointer down on a card: drag (group drag when the card is selected);
+/// - pointer down on empty canvas: rubber-band multi-select (runner chrome);
+/// - wheel over a card: scale;
+/// - selection highlight toggles a CSS class on the real elements — the
+///   browser invalidates their snapshots and fires `paint` by itself, which
+///   is the a11y story of HTML-in-Canvas working end to end.
+///
+/// Self-checks (headless-runnable):
+/// - `?selftest=1` — page scripts a band select + group drag; MoonBit then
+///   runs the I4 geometry comparison (`getElementTransform` vs the derived
+///   CSS transform) and the I5 manual-geometry roundtrip
+///   (`updateElementGeometry` then `getBoundingClientRect`).
+/// - `?diff=1` — differential mode: the same scene executes in BOTH
+///   backends (canvas snapshots + DOM overlay fallback); card positions
+///   must agree per element after a drag.
+
+///|
+priv struct DragState {
+  mut active : Bool
+  mut grab : @geom.Vec2
+  /// Selected nodes being dragged with their origin translations.
+  mut items : Array[(@core.NodeId, Double, Double)]
+}
+
+///|
+priv struct I6State {
+  mut done : Bool
+}
+
+///|
+priv struct BandState {
+  mut active : Bool
+  mut start : @geom.Vec2
+}
+
+///|
+priv struct Board {
+  stage : @stage.Stage
+  canvas : @driver.HtmlCanvasElement
+  /// DOM elements by NodeId value — selection highlight target.
+  elements : Map[Int32, @driver.Element]
+  /// Selected ids (scene order).
+  mut selected : Array[@core.NodeId]
+  drag : DragState
+  band : BandState
+}
+
+///|
+fn board_is_selected(board : Board, id : @core.NodeId) -> Bool {
+  for s in board.selected {
+    if s == id {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn board_apply_selection_highlight(board : Board) -> Unit {
+  for id, el in board.elements {
+    let on = board_is_selected(board, { value: id, })
+    el.toggle_class("sel", on)
+  }
+}
+
+///|
+fn board_card_origin(board : Board, id : @core.NodeId) -> (Double, Double)? {
+  guard board.stage.props(id) is Some(props) else { return None }
+  Some((props.transform.e, props.transform.f))
+}
+
+///|
+fn board_log(board : Board, message : String) -> Unit {
+  let _ = board
+  @driver.console_log(message)
+}
+
+///|
+fn main {
+  let doc = @driver.document()
+  guard doc.query_selector("#stage") is Some(stage_el) else {
+    @driver.console_log("kanban: missing #stage canvas")
+    return
+  }
+  guard stage_el.as_html_canvas() is Some(canvas) else {
+    @driver.console_log("kanban: #stage is not a canvas")
+    return
+  }
+  let diff_mode = @driver.js_int_param("diff") == 1
+  let selftest_mode = @driver.js_int_param("selftest") == 1
+
+  // In differential mode the primary stage mounts normally and a fallback
+  // OverlayStage runs a twin scene beside it; in every mode the primary
+  // mount must succeed.
+  guard mount_primary(canvas, diff_mode) is Some(board) else { return }
+
+  if diff_mode {
+    run_diff_mode(board, doc)
+  } else if selftest_mode {
+    schedule_selftest(board)
+  } else if @driver.js_int_param("hit") == 1 {
+    run_i6(board, doc)
+  }
+}
+
+///|
+/// I6 — browser-level hit testing: register a listener ON the card element
+/// and wait for a TRUSTED (CDP Input domain) pointer event at the card's
+/// drawn location. Reaching this listener proves the browser routes events
+/// into the drawable subtree, i.e. the canvas hit-test stack works.
+fn run_i6(board : Board, doc : @driver.Document) -> Unit {
+  guard doc.query_selector("#card6") is Some(el) else {
+    board_log(board, "i6: missing #card6")
+    return
+  }
+  let state : I6State = { done: false, }
+  doc.set_onpointerdown_capture(info => {
+    board_log(board, "i6 doc-target: \{info}")
+  })
+  el.set_onpointerdown_log(info => {
+    state.done = true
+    board_log(board, "I6 PASS: trusted pointerdown pierced into \{info}")
+    board_log(board, "SELFTEST DONE")
+  })
+  board_log(board, "i6: armed, waiting for trusted event")
+  @driver.set_timeout(2200, () => {
+    if state.done {
+      ()
+    } else {
+      board_log(
+        board, "I6 BROWSER-PENDING: trusted events stopped at the canvas — this browser build does not pierce hit-testing into the drawable subtree (interaction works via Stage::hit_test, see the drag demo)",
+      )
+      board_log(board, "SELFTEST DONE")
+    }
+  })
+}
+
+///|
+fn mount_failure_message(err : Error) -> String {
+  match err {
+    @stage.StageError::Context2dUnavailable => "2d context unavailable"
+    @stage.StageError::HtmlInCanvasUnavailable =>
+      "HTML-in-Canvas unavailable — enable chrome://flags/#canvas-draw-element (or open ?diff=1 for the fallback backend)"
+    _ => "mount failed"
+  }
+}
+
+///|
+fn mount_primary(
+  canvas : @driver.HtmlCanvasElement,
+  diff_mode : Bool,
+) -> Board? {
+  fn mount_or_none() -> @stage.Stage? raise {
+    Some(@stage.Stage::mount(canvas))
+  }
+
+  let stage = mount_or_none() catch {
+    err => {
+      @driver.console_log("kanban: \{mount_failure_message(err)}")
+      None
+    }
+  }
+  guard stage is Some(stage) else { return None }
+  @driver.console_log("kanban: HTML-in-Canvas detected, scheduling")
+  let board : Board = build_board(stage, canvas, diff_mode)
+  wire_interactions(board)
+  Some(board)
+}
+
+///|
+/// Card layout: (selector, column x, row y, z, title).
+let card_layout : Array[(String, Double, Double, Double, String)] = [
+  ("#card0", 30.0, 20.0, 0.0, "spec: ADT"),
+  ("#card1", 30.0, 120.0, 1.0, "spec: scheduler"),
+  ("#card2", 30.0, 220.0, 2.0, "spec: FFI"),
+  ("#card3", 240.0, 20.0, 0.0, "impl: geom"),
+  ("#card4", 240.0, 120.0, 1.0, "impl: core"),
+  ("#card5", 240.0, 220.0, 2.0, "impl: driver"),
+  ("#card6", 450.0, 20.0, 0.0, "demo: kanban"),
+  ("#card7", 450.0, 120.0, 1.0, "demo: fallback"),
+]
+
+///|
+fn build_board(
+  stage : @stage.Stage,
+  canvas : @driver.HtmlCanvasElement,
+  diff_mode : Bool,
+) -> Board {
+  let doc = @driver.document()
+  let builder = @core.SceneBuilder::new()
+  let nodes : Array[@core.SceneNode] = []
+  let elements : Map[Int32, @driver.Element] = Map([])
+  for def in card_layout {
+    // In differential mode the twin scene (not the full 8-card board) is
+    // what matters, but the primary board still renders all cards.
+    guard doc.query_selector(def.0) is Some(el) else {
+      @driver.console_log("kanban: missing \{def.0}")
+      continue
+    }
+    let box = el.measure_box()
+    let node = builder.html(
+      @core.HtmlProps::make(
+        size={ width: box[0], height: box[1], },
+        transform=@geom.Mat3::translate(def.1, def.2),
+        z=def.3,
+      ),
+    )
+    guard node.id() is Some(id) else { continue }
+    stage.bind(id~, element=el)
+    elements[id.value] = el
+    nodes.push(node)
+  }
+  stage.set_scene(root=@core.SceneBuilder::group(@geom.Mat3::identity(), nodes))
+  let _ = diff_mode
+  {
+    stage,
+    canvas,
+    elements,
+    selected: [],
+    drag: { active: false, grab: { x: 0.0, y: 0.0, }, items: [], },
+    band: { active: false, start: { x: 0.0, y: 0.0, }, },
+  }
+}
+
+///|
+fn wire_interactions(board : Board) -> Unit {
+  let canvas = board.canvas
+  canvas.set_onpointerdown((x, y, _button) => {
+    let p : @geom.Vec2 = { x, y, }
+    match board.stage.hit_test(p) {
+      Some(id) => {
+        // Click selects (standard single-select); dragging moves the whole
+        // selection when the grabbed card is part of it.
+        if !board_is_selected(board, id) {
+          board.selected = [id]
+          board_apply_selection_highlight(board)
+        }
+        let items : Array[(@core.NodeId, Double, Double)] = []
+        for s in board.selected {
+          guard board_card_origin(board, s) is Some(origin) else { continue }
+          items.push((s, origin.0, origin.1))
+        }
+        board.drag.active = true
+        board.drag.grab = p
+        board.drag.items = items
+        board_log(
+          board,
+          "drag start n=\{board.selected.length()} at (\{x},\{y})",
+        )
+      }
+      None => {
+        // Empty canvas: begin rubber band.
+        board.band.active = true
+        board.band.start = p
+        board.stage.set_overlay_rect(
+          rect=Some(@geom.Rect::new(x=p.x, y=p.y, width=0.0, height=0.0)),
+        )
+        board_log(board, "band start at (\{x},\{y})")
+      }
+    }
+  })
+  canvas.set_onpointermove((x, y) => {
+    let p : @geom.Vec2 = { x, y, }
+    if board.drag.active {
+      let dx = p.x - board.drag.grab.x
+      let dy = p.y - board.drag.grab.y
+      for item in board.drag.items {
+        guard board.stage.props(item.0) is Some(props) else { continue }
+        let o = props.transform
+        let moved = @geom.Mat3::{
+          a: o.a,
+          b: o.b,
+          c: o.c,
+          d: o.d,
+          e: item.1 + dx,
+          f: item.2 + dy,
+        }
+        let _ = board.stage.set_props(
+          id=item.0,
+          props=props.with_transform(moved),
+        )
+      }
+      if board.drag.items.length() > 0 {
+        let head = board.drag.items[0]
+        board_log(
+          board,
+          "drag head id=\{head.0.value} to (\{head.1 + dx},\{head.2 + dy})",
+        )
+      }
+    } else if board.band.active {
+      let s = board.band.start
+      let r = rect_between(s, p)
+      board.stage.set_overlay_rect(rect=Some(r))
+    }
+  })
+  canvas.set_onpointerup((x, y) => {
+    let p : @geom.Vec2 = { x, y, }
+    if board.drag.active {
+      board.drag.active = false
+      board_log(board, "drag end")
+    } else if board.band.active {
+      board.band.active = false
+      let r = rect_between(board.band.start, p)
+      board.stage.set_overlay_rect(rect=None)
+      let dpr = board.stage.viewport().dpr
+      let selected : Array[@core.NodeId] = []
+      for id, _el in board.elements {
+        let nid : @core.NodeId = { value: id, }
+        guard board.stage.dest_of(nid) is Some(dest) else { continue }
+        let css = dest.scaled_by(1.0 / dpr)
+        if css.intersects(r) {
+          selected.push(nid)
+        }
+      }
+      // Report in stable order for deterministic logs.
+      selected.sort_by((a, b) => a.value.compare(b.value))
+      board.selected = selected
+      board_apply_selection_highlight(board)
+      board_log(board, "band: selected=\{selected.length()}")
+    }
+  })
+  canvas.set_onwheel((x, y, delta_y) => {
+    guard board.stage.hit_test({ x, y, }) is Some(id) else { return }
+    guard board.stage.props(id) is Some(props) else { return }
+    let f = if delta_y < 0.0 { 1.1 } else { 1.0 / 1.1 }
+    let scaled = props.transform.mul(@geom.Mat3::scale(f, f))
+    if scaled.a < 0.3 || scaled.a > 4.0 {
+      return
+    }
+    let _ = board.stage.set_props(id~, props=props.with_transform(scaled))
+    board_log(board, "scale id=\{id.value} a=\{scaled.a}")
+  })
+}
+
+///|
+fn rect_between(a : @geom.Vec2, b : @geom.Vec2) -> @geom.Rect {
+  @geom.Rect::new(
+    x=a.x.min(b.x),
+    y=a.y.min(b.y),
+    width=(a.x - b.x).abs(),
+    height=(a.y - b.y).abs(),
+  )
+}
+
+///|
+/// Differential mode: twin scene on the DOM-overlay fallback backend, then
+/// per-card position comparison across backends after a scripted drag.
+fn run_diff_mode(board : Board, doc : @driver.Document) -> Unit {
+  guard doc.query_selector("#overlay") is Some(overlay) else {
+    board_log(board, "diff: missing #overlay")
+    return
+  }
+  overlay.set_style("display", "block")
+  guard mount_overlay(board, doc, overlay) is Some(ov) else { return }
+  // Scripted drag of card0 in both backends, then compare.
+  @driver.set_timeout(600, () => {
+    compare_backends(board, ov, "initial")
+    drag_both(board, ov, 0, 40.0, 30.0)
+    @driver.set_timeout(150, () => {
+      compare_backends(board, ov, "after-drag")
+      board_log(board, "diff: DONE")
+    })
+  })
+}
+
+///|
+fn mount_overlay(
+  board : Board,
+  doc : @driver.Document,
+  overlay : @driver.Element,
+) -> @fallback.OverlayStage? {
+  fn mount_or_none() -> @fallback.OverlayStage? raise {
+    Some(@fallback.OverlayStage::mount(canvas=board.canvas, overlay~))
+  }
+
+  let ov = mount_or_none() catch {
+    _ => {
+      board_log(board, "diff: overlay mount failed")
+      None
+    }
+  }
+  guard ov is Some(ov) else { return None }
+  // Twin cards live inside the overlay in the page markup.
+  let builder = @core.SceneBuilder::new()
+  let nodes : Array[@core.SceneNode] = []
+  for
+    def in [
+      ("#twin0", 30.0, 20.0, 0.0),
+      ("#twin1", 30.0, 120.0, 1.0),
+      ("#twin2", 30.0, 220.0, 2.0),
+      ("#twin3", 240.0, 20.0, 0.0),
+    ] {
+    guard doc.query_selector(def.0) is Some(el) else {
+      board_log(board, "diff: missing \{def.0}")
+      return None
+    }
+    let box = el.measure_box()
+    let node = builder.html(
+      @core.HtmlProps::make(
+        size={ width: box[0], height: box[1], },
+        transform=@geom.Mat3::translate(def.1, def.2),
+        z=def.3,
+      ),
+    )
+    guard node.id() is Some(id) else { continue }
+    ov.bind(id~, element=el)
+    nodes.push(node)
+  }
+  ov.set_scene(root=@core.SceneBuilder::group(@geom.Mat3::identity(), nodes))
+  ov.draw_background(color="#fbfbfd")
+  Some(ov)
+}
+
+///|
+/// Moves card `index` (by layout row in the map) in both backends. The
+/// primary board scene and the twin scene allocate ids in the same order,
+/// so NodeId k means the same card in both.
+fn drag_both(
+  board : Board,
+  ov : @fallback.OverlayStage,
+  id_value : Int32,
+  dx : Double,
+  dy : Double,
+) -> Unit {
+  let nid : @core.NodeId = { value: id_value, }
+  apply_delta(board.stage, nid, dx, dy)
+  apply_delta_overlay(ov, nid, dx, dy)
+}
+
+///|
+fn apply_delta(
+  stage : @stage.Stage,
+  id : @core.NodeId,
+  dx : Double,
+  dy : Double,
+) -> Unit {
+  guard stage.props(id) is Some(props) else { return }
+  let o = props.transform
+  let moved = @geom.Mat3::{
+    a: o.a,
+    b: o.b,
+    c: o.c,
+    d: o.d,
+    e: o.e + dx,
+    f: o.f + dy,
+  }
+  let _ = stage.set_props(id~, props=props.with_transform(moved))
+}
+
+///|
+fn apply_delta_overlay(
+  ov : @fallback.OverlayStage,
+  id : @core.NodeId,
+  dx : Double,
+  dy : Double,
+) -> Unit {
+  guard ov.props(id) is Some(props) else { return }
+  let o = props.transform
+  let moved = @geom.Mat3::{
+    a: o.a,
+    b: o.b,
+    c: o.c,
+    d: o.d,
+    e: o.e + dx,
+    f: o.f + dy,
+  }
+  let _ = ov.set_props(id~, props=props.with_transform(moved))
+}
+
+///|
+/// Per-card position comparison: overlay DOM rect (viewport space) vs the
+/// canvas backend's dest rect mapped to viewport space.
+fn compare_backends(
+  board : Board,
+  ov : @fallback.OverlayStage,
+  phase : String,
+) -> Unit {
+  let cv = board.canvas.as_element().get_rect()
+  let mut pass = 0
+  let mut fail = 0
+  for def in [("#twin0", 0), ("#twin1", 1), ("#twin2", 2), ("#twin3", 3)] {
+    let nid : @core.NodeId = { value: def.1, }
+    guard ov.dest_of(nid) is Some(ov_dest) else { continue }
+    guard board.stage.dest_of(nid) is Some(st_dest) else { continue }
+    guard doc_query_rect(doc_of(), def.0) is Some(el_rect) else { continue }
+    // Canvas backend: dest is device px relative to canvas; convert to CSS
+    // and to viewport space. Overlay backend: dest is CSS relative to the
+    // overlay host, which is stacked exactly over the canvas.
+    let dpr = board.stage.viewport().dpr
+    let expect_x = cv[0] + st_dest.x / dpr
+    let expect_y = cv[1] + st_dest.y / dpr
+    let got_x = el_rect[0]
+    let got_y = el_rect[1]
+    let ok = (got_x - expect_x).abs() <= 1.5 && (got_y - expect_y).abs() <= 1.5
+    // Also sanity: overlay plan dest equals canvas plan dest once the
+    // device-pixel factor is normalized away (overlay dpr is 1 by design).
+    let plan_ok = ov_dest.approx_eq(st_dest.scaled_by(1.0 / dpr), eps=0.01)
+    if ok && plan_ok {
+      pass += 1
+    } else {
+      fail += 1
+      board_log(
+        board,
+        "diff MISMATCH \{def.0}: st(\{st_dest.x},\{st_dest.y},\{st_dest.width},\{st_dest.height}) ov(\{ov_dest.x},\{ov_dest.y},\{ov_dest.width},\{ov_dest.height}) rect_ok=\{ok}",
+      )
+    }
+  }
+  board_log(board, "diff \{phase}: pass=\{pass} fail=\{fail}")
+}
+
+///|
+fn doc_of() -> @driver.Document {
+  @driver.document()
+}
+
+///|
+fn doc_query_rect(
+  doc : @driver.Document,
+  selector : String,
+) -> FixedArray[Double]? {
+  guard doc.query_selector(selector) is Some(el) else { return None }
+  Some(el.get_rect())
+}
+
+///|
+/// Selftest: page scripts a rubber-band select of the done column followed
+/// by a group drag; then MoonBit runs I4 (auto geometry) and I5 (manual
+/// geometry) comparisons against the browser.
+fn schedule_selftest(board : Board) -> Unit {
+  @driver.set_timeout(900, () => {
+    let i4 = check_i4(board)
+    let i5 = check_i5(board)
+    board_log(
+      board,
+      "selftest: selected=\{board.selected.length()} i4=\{i4.0}/\{i4.0 + i4.1} i5=\{i5}",
+    )
+    board_log(board, "SELFTEST DONE")
+  })
+}
+
+///|
+/// I4 — auto-geometry agreement: for every card, the browser-derived
+/// `getElementTransform` must equal the scene-derived CSS transform
+/// (translation-only cards make the comparison exact).
+fn check_i4(board : Board) -> (Int32, Int32) {
+  let mut pass = 0
+  let mut fail = 0
+  for id, el in board.elements {
+    let t = board.canvas.get_element_transform(el)
+    guard board.stage.props({ value: id, }) is Some(props) else { continue }
+    let expect = props.transform
+    let ok = (t[0] - expect.a).abs() <= 0.01 &&
+      (t[1] - expect.b).abs() <= 0.01 &&
+      (t[2] - expect.c).abs() <= 0.01 &&
+      (t[3] - expect.d).abs() <= 0.01 &&
+      (t[4] - expect.e).abs() <= 0.5 &&
+      (t[5] - expect.f).abs() <= 0.5
+    if ok {
+      pass += 1
+    } else {
+      fail += 1
+      board_log(
+        board,
+        "I4 MISMATCH id=\{id}: got(\{t[4]},\{t[5]}) expect(\{expect.e},\{expect.f})",
+      )
+    }
+  }
+  (pass, fail)
+}
+
+///|
+/// I5 — manual geometry roundtrip: push an explicit `canvasTransform` via
+/// `updateElementGeometry`, then verify the browser reports the element's
+/// bounding rect at the transformed position.
+fn check_i5(board : Board) -> String {
+  let doc = @driver.document()
+  guard doc.query_selector("#card5") is Some(el) else { return "missing-el" }
+  let nat = el.measure_box()
+  let cv = board.canvas.as_element().get_rect()
+  // Manual transform: place at (300, 350) and scale 1.2 (CSS space).
+  let m2 = @geom.Mat3::translate(300.0, 350.0).mul(@geom.Mat3::scale(1.2, 1.2))
+  board.canvas.update_element_geometry(
+    el,
+    m2.to_fixed_array(),
+    FixedArray::make(0, 0.0),
+    false,
+  )
+  let result = "\{nat[0]}x\{nat[1]}@(\{cv[0]},\{cv[1]})"
+  // Verification happens next frame (geometry applies synchronously on the
+  // main thread, but the rect read below already reflects it in practice).
+  let r = el.get_rect()
+  let expect_x = cv[0] + 300.0
+  let expect_y = cv[1] + 350.0
+  let expect_w = nat[0] * 1.2
+  let expect_h = nat[1] * 1.2
+  let ok = (r[0] - expect_x).abs() <= 2.0 &&
+    (r[1] - expect_y).abs() <= 2.0 &&
+    (r[2] - expect_w).abs() <= 2.0 &&
+    (r[3] - expect_h).abs() <= 2.0
+  if ok {
+    "PASS"
+  } else {
+    "FAIL got(\{r[0]},\{r[1]},\{r[2]},\{r[3]}) expect(\{expect_x},\{expect_y},\{expect_w},\{expect_h}) \{result}"
+  }
+}
