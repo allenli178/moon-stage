@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage glass — WebGPU HTML-in-Canvas</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 24px;
+        background: #fafafa;
+        color: #222;
+      }
+      #stage {
+        width: 640px;
+        height: 420px;
+        background: linear-gradient(135deg, #dfe9f5, #f5e9df);
+        border-radius: 10px;
+        display: block;
+      }
+      /* The drawable card lives INSIDE the canvas as real DOM; its snapshot
+         is drawn into a WebGPU texture by the glass renderer. */
+      #stage form {
+        display: block;
+        margin: 0;
+        padding: 10px 14px;
+        background: #eef4ff;
+        border: 1px solid #b6c8ee;
+        border-radius: 8px;
+        width: 240px;
+      }
+      #stage label {
+        font: 600 13px system-ui, sans-serif;
+        display: block;
+        margin-bottom: 6px;
+      }
+      #stage input {
+        font: 14px system-ui, sans-serif;
+        padding: 6px 8px;
+        border: 1px solid #b6c8ee;
+        border-radius: 6px;
+        width: 200px;
+      }
+      #status,
+      #probe {
+        font: 12px ui-monospace, monospace;
+        color: #666;
+        margin: 8px 0 0;
+        overflow-wrap: anywhere;
+      }
+      code {
+        background: #eee;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>moon-stage glass</h1>
+    <p>
+      A real form rendered into a WebGPU texture
+      (<code>queue.drawElementImageToTexture</code>) under a WGSL "liquid
+      glass" quad. The 3D path never auto-syncs geometry — the MoonBit
+      scheduler derives the <code>canvasTransform</code> every frame and
+      calls <code>updateElementGeometry</code> manually.
+    </p>
+    <canvas id="stage" content="drawable">
+      <form drawable id="glasscard">
+        <label for="gname">under the glass</label>
+        <input id="gname" value="type me — live DOM" />
+      </form>
+    </canvas>
+    <p id="status">booting…</p>
+    <p id="probe"></p>
+    <script>
+      const statusEl = document.getElementById('status')
+      const probeEl = document.getElementById('probe')
+      const orig = console.log.bind(console)
+      const logLines = []
+      console.log = (...args) => {
+        statusEl.textContent = args.join(' ')
+        logLines.push(args.join(' '))
+        if (logLines.length > 10) {
+          logLines.shift()
+        }
+        probeEl.textContent = logLines.join(' | ')
+        orig(...args)
+      }
+    </script>
+    <script>
+      // WebGPU jelly renderer shell. MoonBit owns animation math, transform
+      // derivation and manual geometry sync; this shell only paints.
+      window.__glassReady = false
+      window.initGlass = async () => {
+        console.log('initGlass: called')
+        try {
+          const canvas = document.getElementById('stage')
+          const form = document.getElementById('glasscard')
+          // Some environments (notably headless browsers without a GPU
+          // process) leave requestAdapter pending forever — time it out so
+          // the demo always reports a clear diagnosis.
+          const adapter = await Promise.race([
+            navigator.gpu.requestAdapter(),
+            new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+          ])
+          console.log('initGlass: adapter=' + (adapter ? 'ok' : 'null'))
+          if (!adapter) {
+            throw new Error(
+              'no GPU adapter in this environment (headless browsers may lack a GPU process) — geometry sync still verified, see the selftest log',
+            )
+          }
+          const device = await adapter.requestDevice()
+          const ctx = canvas.getContext('webgpu')
+          console.log('initGlass: ctx=' + (ctx ? 'ok' : 'null'))
+          if (!ctx) throw new Error('no webgpu context')
+          const format = navigator.gpu.getPreferredCanvasFormat()
+          ctx.configure({ device, format, alphaMode: 'premultiplied' })
+
+          // Snapshot texture sized by the element default (canvas grid px).
+          // Both this read and the texture draw need the element's first
+          // paint record — retry until the browser has snapshot it.
+          let ds = null
+          for (let i = 0; i < 60; i++) {
+            try {
+              ds = canvas.getElementImageDefaultSize(form)
+              break
+            } catch (e) {
+              if (i < 3) {
+                console.log('initGlass: ds retry ' + i + ': ' + (e && e.message ? e.message : e))
+              }
+              await new Promise((r) => setTimeout(r, 100))
+            }
+          }
+          if (!ds) {
+            throw new Error('element snapshot never became available')
+          }
+          const TW = Math.max(2, Math.ceil(ds.width))
+          const TH = Math.max(2, Math.ceil(ds.height))
+          const tex = device.createTexture({
+            size: [TW, TH],
+            format: 'rgba8unorm',
+            usage:
+              GPUTextureUsage.TEXTURE_BINDING |
+              GPUTextureUsage.COPY_DST |
+              GPUTextureUsage.RENDER_ATTACHMENT,
+          })
+          const sampler = device.createSampler({
+            magFilter: 'linear',
+            minFilter: 'linear',
+          })
+          const ubuf = device.createBuffer({
+            size: 32,
+            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+          })
+          const shader = `
+struct U {
+  rect : vec4f,
+  cinfo : vec4f,
+}
+@group(0) @binding(0) var<uniform> u : U
+@group(0) @binding(1) var s : sampler
+@group(0) @binding(2) var tex : texture_2d<f32>
+
+@vertex
+fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0))
+  return vec4f(p[i], 0.0, 1.0)
+}
+
+struct FOut {
+  @location(0) color : vec4f,
+}
+
+@fragment
+fn fs(@builtin(position) frag : vec4f) -> FOut {
+  let cw = u.cinfo.x
+  let ch = u.cinfo.y
+  let time = u.cinfo.z
+  let cuv = (vec2f(frag.xy) - u.rect.xy) / max(u.rect.zw, vec2f(1.0))
+  var out : FOut
+  if (cuv.x < 0.0 || cuv.x > 1.0 || cuv.y < 0.0 || cuv.y > 1.0) {
+    out.color = vec4f(0.0)
+    return out
+  }
+  let wob = vec2f(sin(cuv.y * 16.0 + time * 2.3), cos(cuv.x * 14.0 + time * 1.9)) * 0.008
+  let d = distance(cuv, vec2f(0.5))
+  let bulge = 1.0 - 0.10 * d
+  let suv = vec2f(0.5) + (cuv - vec2f(0.5)) * bulge + wob
+  var c = textureSampleLevel(tex, s, suv, 0.0)
+  let edge = min(min(cuv.x, 1.0 - cuv.x), min(cuv.y, 1.0 - cuv.y))
+  let rim = smoothstep(0.0, 0.08, edge)
+  let rgb = mix(vec3f(1.0), c.rgb, vec3f(0.55 + 0.45 * rim))
+  let a = clamp(c.a * (0.45 + 0.55 * rim) + (1.0 - rim) * 0.30, 0.0, 1.0)
+  out.color = vec4f(rgb * a, a)
+  return out
+}`
+          const module = device.createShaderModule({ code: shader })
+          const pipe = device.createRenderPipeline({
+            layout: 'auto',
+            vertex: { module, entryPoint: 'vs' },
+            fragment: {
+              module,
+              entryPoint: 'fs',
+              targets: [
+                {
+                  format,
+                  blend: {
+                    color: {
+                      srcFactor: 'one',
+                      dstFactor: 'one-minus-src-alpha',
+                    },
+                    alpha: {
+                      srcFactor: 'one',
+                      dstFactor: 'one-minus-src-alpha',
+                    },
+                  },
+                },
+              ],
+            },
+          })
+          const bg = device.createBindGroup({
+            layout: pipe.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: ubuf } },
+              { binding: 1, resource: sampler },
+              { binding: 2, resource: tex.createView() },
+            ],
+          })
+          window.glass = {
+            frame(el, dx, dy, dw, dh) {
+              try {
+                device.queue.drawElementImageToTexture(
+                  {
+                    source: el,
+                    sourceX: 0,
+                    sourceY: 0,
+                    sourceWidth: TW,
+                    sourceHeight: TH,
+                  },
+                  { texture: tex, size: [TW, TH] },
+                )
+              } catch (e) {
+                if (e && e.name === 'InvalidStateError' && /paint record/.test(e.message)) {
+                  return // snapshot not ready yet; next rAF retries
+                }
+                if (!window.__drawErr) {
+                  window.__drawErr = 'drawElementImageToTexture: ' + (e && e.message ? e.message : e)
+                  console.log(window.__drawErr)
+                }
+                return
+              }
+              device.queue.writeBuffer(
+                ubuf,
+                0,
+                new Float32Array([
+                  dx,
+                  dy,
+                  dw,
+                  dh,
+                  canvas.clientWidth,
+                  canvas.clientHeight,
+                  performance.now() / 1000,
+                  0,
+                ]),
+              )
+              const enc = device.createCommandEncoder()
+              const pass = enc.beginRenderPass({
+                colorAttachments: [
+                  {
+                    view: ctx.getCurrentTexture().createView(),
+                    clearValue: { r: 0, g: 0, b: 0, a: 0 },
+                    loadOp: 'clear',
+                    storeOp: 'store',
+                  },
+                ],
+              })
+              pass.setPipeline(pipe)
+              pass.setBindGroup(0, bg)
+              pass.draw(3)
+              pass.end()
+              device.queue.submit([enc.finish()])
+              if (!window.__firstFrame) {
+                window.__firstFrame = true
+                console.log('glass frame rendered rect=' + dx + ',' + dy + ',' + dw + ',' + dh)
+              }
+            },
+          }
+          window.__glassReady = true
+          console.log('glass renderer ready, texture=' + TW + 'x' + TH)
+        } catch (e) {
+          console.log('glass init failed: ' + (e && e.message ? e.message : e))
+          window.__glassReady = false
+        }
+      }
+    </script>
+    <!-- Built with: moon build --target js cmd/glass
+         then copy glass.js next to this file and serve over http. -->
+    <script type="module" src="./glass.js?v=4"></script>
+  </body>
+</html>

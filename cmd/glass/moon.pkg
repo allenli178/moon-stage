@@ -1,0 +1,9 @@
+import {
+  "allenli178/moon-stage/geom",
+  "allenli178/moon-stage/driver",
+  "moonbitlang/core/math",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "js"
