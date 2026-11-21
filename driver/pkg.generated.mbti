@@ -1,0 +1,89 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "allenli178/moon-stage/driver"
+
+// Values
+pub fn console_log(String) -> Unit
+
+pub fn document() -> Document
+
+pub fn glass_frame(Element, Double, Double, Double, Double) -> Unit
+
+pub fn glass_init() -> Unit
+
+pub fn glass_ready() -> Bool
+
+pub fn js_int_param(String) -> Int32
+
+pub fn observe_device_pixels(HtmlCanvasElement, (Double, Double) -> Unit) -> ResizeObserverHandle
+
+pub fn perf_now() -> Double
+
+pub fn request_animation_frame(() -> Unit) -> Unit
+
+pub fn set_timeout(Int32, () -> Unit) -> Unit
+
+pub fn supports_html_in_canvas(HtmlCanvasElement) -> Bool
+
+pub fn supports_webgpu() -> Bool
+
+// Errors
+
+// Types and methods
+pub type CanvasRenderingContext2D
+pub fn CanvasRenderingContext2D::draw_element_image(Self, Element, Double, Double) -> Unit
+pub fn CanvasRenderingContext2D::draw_element_image_sized(Self, Element, Double, Double, Double, Double) -> Unit
+pub fn CanvasRenderingContext2D::draw_element_image_sized_opts(Self, Element, Double, Double, Double, Double, Bool) -> Unit
+pub fn CanvasRenderingContext2D::fill_rect(Self, Double, Double, Double, Double) -> Unit
+pub fn CanvasRenderingContext2D::reset(Self) -> Unit
+pub fn CanvasRenderingContext2D::set_fill_style(Self, String) -> Unit
+pub fn CanvasRenderingContext2D::set_line_width(Self, Double) -> Unit
+pub fn CanvasRenderingContext2D::set_stroke_style(Self, String) -> Unit
+pub fn CanvasRenderingContext2D::stroke_rect(Self, Double, Double, Double, Double) -> Unit
+
+pub type Document
+pub fn Document::create_element(Self, String) -> Element?
+pub fn Document::create_element_raw(Self, String) -> Element
+pub fn Document::query_selector(Self, String) -> Element?
+pub fn Document::query_selector_raw(Self, String) -> Element
+pub fn Document::set_onpointerdown_capture(Self, (String) -> Unit) -> Unit
+
+pub type Element
+pub fn Element::append_child(Self, Self) -> Unit
+pub fn Element::as_html_canvas(Self) -> HtmlCanvasElement?
+pub fn Element::as_html_canvas_raw(Self) -> HtmlCanvasElement
+pub fn Element::get_rect(Self) -> FixedArray[Double]
+pub fn Element::measure_box(Self) -> FixedArray[Double]
+pub fn Element::set_attribute(Self, String, String) -> Unit
+pub fn Element::set_onpointerdown_log(Self, (String) -> Unit) -> Unit
+pub fn Element::set_style(Self, String, String) -> Unit
+pub fn Element::set_text_content(Self, String) -> Unit
+pub fn Element::toggle_class(Self, String, Bool) -> Unit
+
+pub type ElementImage
+pub fn ElementImage::close(Self) -> Unit
+
+pub type HtmlCanvasElement
+pub fn HtmlCanvasElement::append_child(Self, Element) -> Unit
+pub fn HtmlCanvasElement::as_element(Self) -> Element
+pub fn HtmlCanvasElement::capture_element_image(Self, Element) -> ElementImage
+pub fn HtmlCanvasElement::clear_element_geometry(Self, Element) -> Unit
+pub fn HtmlCanvasElement::get_context_2d(Self) -> CanvasRenderingContext2D?
+pub fn HtmlCanvasElement::get_context_2d_raw(Self) -> CanvasRenderingContext2D
+pub fn HtmlCanvasElement::get_element_transform(Self, Element) -> FixedArray[Double]
+pub fn HtmlCanvasElement::get_grid_size(Self) -> FixedArray[Int32]
+pub fn HtmlCanvasElement::request_paint(Self) -> Unit
+pub fn HtmlCanvasElement::set_content_drawable(Self) -> Unit
+pub fn HtmlCanvasElement::set_grid_size(Self, Int32, Int32) -> Unit
+pub fn HtmlCanvasElement::set_onpaint(Self, () -> Unit) -> Unit
+pub fn HtmlCanvasElement::set_onpointerdown(Self, (Double, Double, Int32) -> Unit) -> Unit
+pub fn HtmlCanvasElement::set_onpointermove(Self, (Double, Double) -> Unit) -> Unit
+pub fn HtmlCanvasElement::set_onpointerup(Self, (Double, Double) -> Unit) -> Unit
+pub fn HtmlCanvasElement::set_onwheel(Self, (Double, Double, Double) -> Unit) -> Unit
+pub fn HtmlCanvasElement::update_element_geometry(Self, Element, FixedArray[Double], FixedArray[Double], Bool) -> Unit
+
+pub type ResizeObserverHandle
+pub fn ResizeObserverHandle::disconnect(Self) -> Unit
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,111 @@
+///|
+/// DOM utility externs for the fallback (DOM overlay) runner and demos.
+
+///|
+/// Viewport-space rect of the element as `[x, y, width, height]`
+/// (`getBoundingClientRect()`).
+#borrow(self)
+pub extern "js" fn Element::get_rect(self : Self) -> FixedArray[Double] =
+  #| (el) => {
+  #|   const r = el.getBoundingClientRect()
+  #|   return [r.x, r.y, r.width, r.height]
+  #| }
+
+///|
+#borrow(self, prop, value)
+pub extern "js" fn Element::set_style(
+  self : Self,
+  prop : String,
+  value : String,
+) -> Unit =
+  #| (el, prop, value) => {
+  #|   el.style.setProperty(prop, value)
+  #| }
+
+///|
+/// Toggles a CSS class; `on=true` adds, `on=false` removes.
+#borrow(self, name)
+pub extern "js" fn Element::toggle_class(
+  self : Self,
+  name : String,
+  on : Bool,
+) -> Unit =
+  #| (el, name, on) => {
+  #|   el.classList.toggle(name, on)
+  #| }
+
+///|
+/// Creates an element (raw extern + nullish wrapper, see document.mbt).
+#borrow(self, tag)
+pub extern "js" fn Document::create_element_raw(
+  self : Self,
+  tag : String,
+) -> Element =
+  #| (doc, tag) => doc.createElement(tag)
+
+///|
+pub fn Document::create_element(self : Self, tag : String) -> Element? {
+  let el = self.create_element_raw(tag)
+  if element_is_nullish(el) {
+    None
+  } else {
+    Some(el)
+  }
+}
+
+///|
+#borrow(parent, child)
+pub extern "js" fn Element::append_child(
+  parent : Element,
+  child : Element,
+) -> Unit =
+  #| (parent, child) => parent.appendChild(child)
+
+///|
+#borrow(self, name, value)
+pub extern "js" fn Element::set_attribute(
+  self : Self,
+  name : String,
+  value : String,
+) -> Unit =
+  #| (el, name, value) => el.setAttribute(name, value)
+
+///|
+#borrow(self, text)
+pub extern "js" fn Element::set_text_content(
+  self : Self,
+  text : String,
+) -> Unit =
+  #| (el, text) => {
+  #|   el.textContent = text
+  #| }
+
+///|
+/// The canvas element itself is an `Element` container for programmatic
+/// card creation (bench).
+#borrow(self, child)
+pub extern "js" fn HtmlCanvasElement::append_child(
+  self : Self,
+  child : Element,
+) -> Unit =
+  #| (c, child) => c.appendChild(child)
+
+///|
+/// `performance.now()` in milliseconds — benchmark timing.
+pub extern "js" fn perf_now() -> Double = "() => performance.now()"
+
+///|
+/// Runs `f` after `ms` milliseconds (browser timer) — selftest scheduling.
+#borrow(f)
+pub extern "js" fn set_timeout(ms : Int32, f : () -> Unit) -> Unit =
+  #| (ms, f) => setTimeout(f, ms)
+
+///|
+/// Integer query parameter `?name=...` from the page URL (0 when absent) —
+/// lets benchmark pages take configuration without extra FFI.
+#borrow(name)
+pub extern "js" fn js_int_param(name : String) -> Int32 =
+  #| (name) => {
+  #|   const v = parseInt(new URLSearchParams(location.search).get(name) ?? '0')
+  #|   return Number.isFinite(v) ? v : 0
+  #| }
