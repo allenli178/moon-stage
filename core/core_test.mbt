@@ -542,3 +542,38 @@ test "hiding a named group drops draws, clears old geometry, and restores" {
   // Unknown / structural ids are rejected.
   assert_false(scene.set_group_visible(card_id, false))
 }
+
+///|
+test "group opacity emits balanced push/pop and leaves hit testing alone" {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let inner = builder.group_named(@geom.Mat3::identity(), [card])
+  guard inner.id() is Some(inner_id) else { fail("inner group has an id") }
+  let outer = builder.group_named(@geom.Mat3::identity(), [inner])
+  guard outer.id() is Some(outer_id) else { fail("outer group has an id") }
+  let scene = @core.Scene::new(root=outer)
+  let viewport : @core.Viewport = {
+    size: { width: 100.0, height: 100.0, },
+    dpr: 1.0,
+  }
+  assert_true(scene.set_group_opacity(outer_id, 0.5))
+  assert_true(scene.set_group_opacity(inner_id, 0.5))
+  let plan = scene.plan_paint(viewport)
+  assert_eq(plan.ops.length(), 5)
+  assert_true(
+    plan.ops[0] is @core.PushOpacity(alpha=a) && (a - 0.5).abs() <= 1.0e-9,
+  )
+  assert_true(plan.ops[1] is @core.PushOpacity(..))
+  assert_true(plan.ops[2] is @core.DrawElement(..))
+  assert_true(plan.ops[3] is @core.PopOpacity)
+  assert_true(plan.ops[4] is @core.PopOpacity)
+  // Opacity never removes hit targets (CSS semantics).
+  assert_eq(plan.hit_stack.length(), 1)
+  // Back to 1.0: no push/pop ops anymore.
+  assert_true(scene.set_group_opacity(outer_id, 1.0))
+  assert_true(scene.set_group_opacity(inner_id, 1.0))
+  assert_eq(scene.plan_paint(viewport).ops.length(), 1)
+  assert_false(scene.set_group_opacity({ value: 99, }, 0.5))
+}

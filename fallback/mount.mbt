@@ -177,6 +177,18 @@ pub fn Mounted::set_group_visible(
 }
 
 ///|
+pub fn Mounted::set_group_opacity(
+  self : Self,
+  id : @core.NodeId,
+  alpha : Double,
+) -> Bool {
+  match self {
+    Canvas(stage) => stage.set_group_opacity(id, alpha)
+    Overlay(stage) => stage.set_group_opacity(id, alpha)
+  }
+}
+
+///|
 pub fn Mounted::dest_of(self : Self, id : @core.NodeId) -> @geom.Rect? {
   match self {
     Canvas(stage) => stage.dest_of(id)

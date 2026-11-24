@@ -266,6 +266,11 @@ fn Stage::repaint(self : Self) -> Unit {
           clip_depth -= 1
         }
       }
+      @core.PushOpacity(alpha~) => {
+        self.ctx.save()
+        self.ctx.multiply_global_alpha(alpha)
+      }
+      @core.PopOpacity => self.ctx.restore()
       @core.UpdateGeometry(id~, transform~, clip~, preserve_hit_order~) => {
         guard self.elements.get(id.value) is Some(el) else { continue }
         let m = match transform {
@@ -426,6 +431,23 @@ pub fn Stage::set_group_visible(
   visible : Bool,
 ) -> Bool {
   if self.scene.set_group_visible(id, visible) {
+    self.repaint()
+    self.canvas.request_paint()
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Sets a named group's opacity (clamped). Hit testing/a11y are unchanged,
+/// matching CSS opacity semantics.
+pub fn Stage::set_group_opacity(
+  self : Self,
+  id : @core.NodeId,
+  alpha : Double,
+) -> Bool {
+  if self.scene.set_group_opacity(id, alpha) {
     self.repaint()
     self.canvas.request_paint()
     true

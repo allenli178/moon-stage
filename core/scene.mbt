@@ -109,6 +109,8 @@ pub struct Scene {
   priv mut hit_stack : Array[NodeId]
   /// Named groups hidden from painting/hit testing (`set_group_visible`).
   priv hidden_groups : Map[Int32, Bool]
+  /// Per-group alpha multipliers (`set_group_opacity`).
+  priv group_opacity : Map[Int32, Double]
   /// Element ids drawn by the previous plan, so hiding a subtree can clear
   /// the geometry the browser still holds for it.
   priv mut drawn : Map[Int32, Unit]
@@ -158,6 +160,7 @@ pub fn Scene::new(root~ : SceneNode) -> Scene {
     base_groups,
     hit_stack: [],
     hidden_groups: Map([]),
+    group_opacity: Map([]),
     drawn: Map([]),
   }
 }
@@ -235,6 +238,24 @@ pub fn Scene::set_group_visible(
     return false
   }
   self.hidden_groups[id.value] = !visible
+  self.all_dirty = true
+  true
+}
+
+///|
+/// Sets an id-bearing group's opacity (clamped to 0..1). Children multiply
+/// this with their own group's value. Rendering uses per-element alpha on the
+/// canvas, so overlapping children are not composited as one layer; hit
+/// testing is intentionally unchanged (CSS opacity behaves the same way).
+pub fn Scene::set_group_opacity(
+  self : Self,
+  id : NodeId,
+  alpha : Double,
+) -> Bool {
+  if self.base_groups.get(id.value) is None {
+    return false
+  }
+  self.group_opacity[id.value] = alpha.clamp(min=0.0, max=1.0)
   self.all_dirty = true
   true
 }

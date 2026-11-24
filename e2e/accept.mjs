@@ -200,6 +200,14 @@ const canvasChecks = [
         },
       ],
       [
+        'kanban group opacity (I19)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?opacity=1`, 900)
+          await waitFor(['OPACITY PASS', 'SELFTEST DONE'])
+          return 'faded pixels, hit target unchanged'
+        },
+      ],
+      [
         'kanban group visibility (I17)',
         async () => {
           await navigate(`${BASE}/cmd/kanban/index.html?hide=1`, 900)
@@ -285,6 +293,12 @@ await check('overlay clip-path (I13)', async () => {
     throw new Error(`overlay clip-path missing: "${path}"`)
   }
   return 'clip-path polygon + hit filtering'
+})
+
+await check('overlay group opacity (I20)', async () => {
+  await navigate(`${BASE}/cmd/fallback/index.html?backend=overlay&opacity=1`, 900)
+  await waitFor(['OPACITY PASS', 'backend=overlay', 'SELFTEST DONE'])
+  return 'CSS opacity + hit target unchanged'
 })
 
 await check('overlay group visibility (I18)', async () => {

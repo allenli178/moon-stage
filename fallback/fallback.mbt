@@ -164,6 +164,8 @@ fn OverlayStage::repaint(self : Self) -> Unit {
   }
   let clip_stack : Map[Int32, (@geom.Mat3, @geom.Rect)] = Map([])
   let mut clip_depth = 0
+  let opacity_stack : Map[Int32, Double] = Map([])
+  let mut opacity_depth = 0
   let mut order = 0
   for op in plan.ops {
     match op {
@@ -178,6 +180,10 @@ fn OverlayStage::repaint(self : Self) -> Unit {
         )
         el.set_style("zIndex", order.to_string())
         el.set_style("visibility", "visible")
+        el.set_style(
+          "opacity",
+          opacity_product(opacity_stack, opacity_depth).to_string(),
+        )
         let m_elem = @geom.Mat3::translate(dest.x, dest.y).mul(
           @geom.Mat3::scale(sx, sy),
         )
@@ -198,6 +204,10 @@ fn OverlayStage::repaint(self : Self) -> Unit {
         )
         el.set_style("zIndex", order.to_string())
         el.set_style("visibility", "visible")
+        el.set_style(
+          "opacity",
+          opacity_product(opacity_stack, opacity_depth).to_string(),
+        )
         dests[id.value] = @geom.Rect::border_box(
           origin={ x: 0.0, y: 0.0, },
           size~,
@@ -211,6 +221,11 @@ fn OverlayStage::repaint(self : Self) -> Unit {
         clip_stack[clip_depth] = (m, rect)
       }
       @core.PopClip => if clip_depth > 0 { clip_depth -= 1 }
+      @core.PushOpacity(alpha~) => {
+        opacity_depth += 1
+        opacity_stack[opacity_depth] = alpha
+      }
+      @core.PopOpacity => if opacity_depth > 0 { opacity_depth -= 1 }
       @core.UpdateGeometry(..) => ()
       @core.ClearGeometry(..) => ()
     }
@@ -230,6 +245,21 @@ fn OverlayStage::repaint(self : Self) -> Unit {
     }
     None => ()
   }
+}
+
+///|
+/// Product of the active opacity stack (1.0 when empty).
+fn opacity_product(stack : Map[Int32, Double], depth : Int32) -> Double {
+  let mut alpha = 1.0
+  let mut i = 1
+  while i <= depth {
+    match stack.get(i) {
+      Some(value) => alpha = alpha * value
+      None => ()
+    }
+    i += 1
+  }
+  alpha
 }
 
 ///|
@@ -349,6 +379,21 @@ pub fn OverlayStage::set_group_visible(
   visible : Bool,
 ) -> Bool {
   if self.scene.set_group_visible(id, visible) {
+    self.repaint()
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Sets a named group's opacity on the overlay backend (per-element CSS).
+pub fn OverlayStage::set_group_opacity(
+  self : Self,
+  id : @core.NodeId,
+  alpha : Double,
+) -> Bool {
+  if self.scene.set_group_opacity(id, alpha) {
     self.repaint()
     true
   } else {

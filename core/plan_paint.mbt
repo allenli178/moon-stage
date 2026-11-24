@@ -114,7 +114,7 @@ pub fn hit_stack_next(
           stack = stack_push_top(stack, id)
         }
       ClearGeometry(id~) => stack = stack_without(stack, id)
-      PushClip(..) | PopClip => ()
+      PushClip(..) | PopClip | PushOpacity(..) | PopOpacity => ()
     }
   }
   let filtered : Array[NodeId] = []
@@ -135,8 +135,21 @@ priv struct FlattenCtx {
   overrides : Map[Int32, HtmlProps]
   group_overrides : Map[Int32, @geom.Mat3]
   hidden : Map[Int32, Bool]
+  opacity : Map[Int32, Double]
   /// Filled with every id drawn by this plan.
   drawn : Map[Int32, Unit]
+}
+
+///|
+fn group_alpha(id : NodeId?, ctx : FlattenCtx) -> Double {
+  match id {
+    Some(gid) =>
+      match ctx.opacity.get(gid.value) {
+        Some(alpha) => alpha
+        None => 1.0
+      }
+    None => 1.0
+  }
 }
 
 ///|
@@ -229,8 +242,16 @@ fn flatten(
         None => m
       }
       let child_acc = acc.mul(m)
+      let alpha = group_alpha(id, ctx)
+      let faded = (alpha - 1.0).abs() > 1.0e-9
+      if faded {
+        ops.push(PushOpacity(alpha~))
+      }
       for child in z_sorted(children, ctx.overrides) {
         flatten(child, child_acc, ctx, ops)
+      }
+      if faded {
+        ops.push(PopOpacity)
       }
     }
     Clip(id~, m~, rect~, children~) => {
@@ -247,8 +268,16 @@ fn flatten(
       }
       let child_acc = acc.mul(m)
       ops.push(PushClip(m=child_acc, rect~))
+      let alpha = group_alpha(id, ctx)
+      let faded = (alpha - 1.0).abs() > 1.0e-9
+      if faded {
+        ops.push(PushOpacity(alpha~))
+      }
       for child in z_sorted(children, ctx.overrides) {
         flatten(child, child_acc, ctx, ops)
+      }
+      if faded {
+        ops.push(PopOpacity)
       }
       ops.push(PopClip)
     }
@@ -273,6 +302,7 @@ pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
     overrides: self.props_override,
     group_overrides: self.group_override,
     hidden: self.hidden_groups,
+    opacity: self.group_opacity,
     drawn,
   }
   // The camera prefixes the whole scene: scene space -> canvas CSS space.

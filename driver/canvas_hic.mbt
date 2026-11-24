@@ -338,3 +338,15 @@ pub extern "js" fn HtmlCanvasElement::element_id_at(
   #|   const el = document.elementFromPoint(r.left + x, r.top + y)
   #|   return el ? (el.id || el.tagName) : ''
   #| }
+
+///|
+/// Multiplies the current drawing alpha (group opacity stacks). Balanced
+/// `save`/`restore` calls by the renderer restore the previous value.
+#borrow(self, alpha)
+pub extern "js" fn CanvasRenderingContext2D::multiply_global_alpha(
+  self : Self,
+  alpha : Double,
+) -> Unit =
+  #| (ctx, alpha) => {
+  #|   ctx.globalAlpha = ctx.globalAlpha * alpha
+  #| }

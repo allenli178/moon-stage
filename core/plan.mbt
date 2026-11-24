@@ -42,6 +42,11 @@ pub(all) enum PlanOp {
   PushClip(m~ : @geom.Mat3, rect~ : @geom.Rect)
   /// Pops the most recent clip (balanced with `PushClip`).
   PopClip
+  /// Multiplies the drawing alpha for the ops that follow (0..1). Renderers
+  /// stack these; hit testing is unaffected (like CSS opacity).
+  PushOpacity(alpha~ : Double)
+  /// Pops the most recent opacity (balanced with `PushOpacity`).
+  PopOpacity
 }
 
 ///|
@@ -91,6 +96,9 @@ pub fn PlanOp::approx_eq(
     (PushClip(m~, rect~), PushClip(m=m2, rect=r2)) =>
       m.approx_eq(m2, eps~) && rect.approx_eq(r2, eps~)
     (PopClip, PopClip) => true
+    (PushOpacity(alpha~), PushOpacity(alpha=alpha2)) =>
+      (alpha - alpha2).abs() <= eps
+    (PopOpacity, PopOpacity) => true
     (_, _) => false
   }
 }

@@ -261,7 +261,35 @@ fn main {
     run_clip_selftest(demo)
   } else if @driver.js_int_param("hide") == 1 {
     run_visibility_selftest(demo)
+  } else if @driver.js_int_param("opacity") == 1 {
+    run_opacity_selftest(demo)
   }
+}
+
+///|
+/// `?opacity=1`: fade the whole board group; the overlay must carry the
+/// per-element opacity and keep the card hit-testable.
+fn run_opacity_selftest(demo : Demo) -> Unit {
+  @driver.set_timeout(300, () => {
+    let id : @core.NodeId = { value: 0, }
+    let _ = demo.mounted.set_group_opacity(demo.root_group, 0.35)
+    let faded = demo.card0.computed_style("opacity")
+    let hit = demo.mounted.hit_test({ x: 60.0, y: 60.0, }) is Some(hit) &&
+      hit == id
+    let _ = demo.mounted.set_group_opacity(demo.root_group, 1.0)
+    let full = demo.card0.computed_style("opacity")
+    let overlay = demo.mounted.backend() == "overlay"
+    let styled = if overlay {
+      faded.contains("0.35") && full == "1"
+    } else {
+      true
+    }
+    let ok = styled && hit
+    @driver.console_log(
+      "\{if ok { "OPACITY PASS" } else { "OPACITY FAIL" }}: backend=\{demo.mounted.backend()} faded=\{faded} full=\{full} hit=\{hit}",
+    )
+    @driver.console_log("SELFTEST DONE")
+  })
 }
 
 ///|

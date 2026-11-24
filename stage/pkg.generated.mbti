@@ -28,6 +28,7 @@ pub fn Stage::hit_test(Self, @geom.Vec2) -> @core.NodeId?
 pub fn Stage::mount(@driver.HtmlCanvasElement) -> Self raise
 pub fn Stage::props(Self, @core.NodeId) -> @core.HtmlProps?
 pub fn Stage::set_camera(Self, @geom.Mat3) -> Unit
+pub fn Stage::set_group_opacity(Self, @core.NodeId, Double) -> Bool
 pub fn Stage::set_group_transform(Self, @core.NodeId, @geom.Mat3) -> Bool
 pub fn Stage::set_group_visible(Self, @core.NodeId, Bool) -> Bool
 pub fn Stage::set_overlay_rect(Self, rect~ : @geom.Rect?) -> Unit

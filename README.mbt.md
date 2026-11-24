@@ -174,6 +174,15 @@ so browser hit testing and a11y drop them too; showing the group re-adds
 everything on the next frame. The overlay runner maps this to CSS
 `visibility` (`kanban/?hide=1`, `fallback/?backend=overlay&hide=1`).
 
+### Opacity
+
+`set_group_opacity(id, alpha)` multiplies the drawing alpha for a group
+subtree; nested groups multiply. Hit testing and a11y are intentionally
+unchanged, matching CSS opacity. Canvas applies `globalAlpha` per element, so
+overlapping children are not composited as a single layer; the overlay maps
+the product to per-card CSS `opacity` (`kanban/?opacity=1`,
+`fallback/?backend=overlay&opacity=1`).
+
 ### Group drags
 
 `set_props` writes into an O(1) props override table; `set_props_many`
@@ -222,9 +231,9 @@ from that element while the event still bubbles to the canvas.
 |---|---|---|
 | hello | `moon build --target js cmd/hello` | form painted into canvas, input stays live |
 | drag | `moon build --target js cmd/drag` | pointer drag + wheel scale, scripted selftest |
-| fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0, `?clip=1` clip parity, `?hide=1` visibility parity |
+| fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0, `?clip=1` clip parity, `?hide=1` visibility parity, `?opacity=1` opacity parity |
 | camera | `moon build --target js cmd/camera` | pan/zoom camera, zoom-at-cursor, named column group, clip group; `?selftest=1` `?group=1` `?clip=1` |
-| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, card/column drag, camera pan+zoom+fit, Ctrl+F; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` `?columns=1` `?cam=1` `?fit=1` `?hide=1` |
+| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, card/column drag, camera pan+zoom+fit, Ctrl+F; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` `?columns=1` `?cam=1` `?fit=1` `?hide=1` `?opacity=1` |
 | bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
 
@@ -236,7 +245,7 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 
 | # | invariant | where |
 |---|---|---|
-| I1 | plan == hand derivation; deterministic | pure MoonBit, 47 tests |
+| I1 | plan == hand derivation; deterministic | pure MoonBit, 48 tests |
 | I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
 | I3 | hit stack == reverse paint order | pure MoonBit |
 | I4 | browser `getElementTransform` == derived CSS transform (11/11 nodes: 8 cards + 3 column headers) | headless Edge |
@@ -254,6 +263,8 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 | I16 | fit frames every card inside the viewport; reset restores the origin | headless Chrome 158 (`kanban/?fit=1`) — PASS |
 | I17 | hiding a named group drops dest/hit/pixels and restores on show | headless Chrome 158 (`kanban/?hide=1`) — PASS |
 | I18 | overlay group visibility: DOM `visibility` plus hit filtering | headless Chrome 158 (`fallback/?backend=overlay&hide=1`) — PASS |
+| I19 | group opacity dims pixels and keeps the hit target | headless Chrome 158 (`kanban/?opacity=1`) — PASS |
+| I20 | overlay opacity maps to per-card CSS `opacity`, hits unchanged | headless Chrome 158 (`fallback/?backend=overlay&opacity=1`) — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a
@@ -311,13 +322,14 @@ dependencies.
 | `SceneNode` | `Html(id, props)`, `Group(id?, transform, children)`, `Clip(id?, transform, rect, children)` |
 | `HtmlProps` | `size`, `transform`, `z`, `clip`, `preserve_hit_order` |
 | `PaintPlan` | `DrawElement`, `DrawElementTransformed`, `UpdateGeometry`, `ClearGeometry`, preserve-aware `hit_stack` |
-| `Scene` | camera, `replace_props(_many)`, `replace_group`, `set_group_visible`, hit-stack model |
+| `Scene` | camera, `replace_props(_many)`, `replace_group`, `set_group_visible`, `set_group_opacity`, hit-stack model |
 | runners | `Stage`, `OverlayStage`, `Mounted` expose the same scene API |
 | hit testing | front-most first, quad-aware for rotation, preserve-aware on canvas |
 
 Deferred to 0.2+ (additive unless noted):
 
-- group opacity (per-element alpha vs true group compositing);
+- true group compositing (offscreen layer) for opacity; the current
+  implementation is per-element alpha;
 - viewport culling and batched FFI calls — internal performance work;
 - OffscreenCanvas/worker snapshots;
 - keyboard focus model and multi-pointer gestures.

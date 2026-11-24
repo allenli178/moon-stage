@@ -221,6 +221,38 @@ fn run_camera_selftest(board : Board) -> Unit {
 }
 
 ///|
+/// |
+/// `?opacity=1`: fade the todo column to 0.35. Pixels must dim while hit
+/// testing stays intact (CSS opacity semantics); 1.0 restores the pixels.
+fn run_opacity_selftest(board : Board) -> Unit {
+  @driver.set_timeout(300, () => {
+    let handle : @core.NodeId = { value: 8, }
+    guard board.columns.get(handle.value) is Some(entry) else {
+      board_log(board, "OPACITY FAIL: column entry missing")
+      board_log(board, "SELFTEST DONE")
+      return
+    }
+    let group = entry.0
+    let card : @core.NodeId = { value: 0, }
+    let dpr = board.stage.viewport().dpr
+    let _ = board.stage.set_group_opacity(group, 0.35)
+    let dim = @driver.canvas_alpha_at(board.canvas, 100.0 * dpr, 50.0 * dpr)
+    let hit_faded = board.stage.hit_test({ x: 100.0, y: 50.0, }) is Some(hit) &&
+      hit == card
+    let _ = board.stage.set_group_opacity(group, 1.0)
+    let full = @driver.canvas_alpha_at(board.canvas, 100.0 * dpr, 50.0 * dpr)
+    let dim_ok = dim > 40 && dim < 180
+    let full_ok = full > 240
+    let ok = dim_ok && full_ok && hit_faded
+    board_log(
+      board,
+      "\{if ok { "OPACITY PASS" } else { "OPACITY FAIL" }}: faded_alpha=\{dim} full_alpha=\{full} hit=\{hit_faded}",
+    )
+    board_log(board, "SELFTEST DONE")
+  })
+}
+
+///|
 /// `?hide=1`: hide the todo column group, then show it again. Hidden cards
 /// must lose their dest, hit, and painted pixels; showing restores all three.
 fn run_visibility_selftest(board : Board) -> Unit {
@@ -355,6 +387,8 @@ fn main {
     run_fit_selftest(board)
   } else if @driver.js_int_param("hide") == 1 {
     run_visibility_selftest(board)
+  } else if @driver.js_int_param("opacity") == 1 {
+    run_opacity_selftest(board)
   } else if selftest_mode {
     schedule_selftest(board)
   } else if @driver.js_int_param("hit") == 1 {

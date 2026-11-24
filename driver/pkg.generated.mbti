@@ -42,6 +42,7 @@ pub fn CanvasRenderingContext2D::draw_element_image(Self, Element, Double, Doubl
 pub fn CanvasRenderingContext2D::draw_element_image_sized(Self, Element, Double, Double, Double, Double) -> Unit
 pub fn CanvasRenderingContext2D::draw_element_image_sized_opts(Self, Element, Double, Double, Double, Double, Bool) -> Unit
 pub fn CanvasRenderingContext2D::fill_rect(Self, Double, Double, Double, Double) -> Unit
+pub fn CanvasRenderingContext2D::multiply_global_alpha(Self, Double) -> Unit
 pub fn CanvasRenderingContext2D::rect(Self, Double, Double, Double, Double) -> Unit
 pub fn CanvasRenderingContext2D::reset(Self) -> Unit
 pub fn CanvasRenderingContext2D::restore(Self) -> Unit
