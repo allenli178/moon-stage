@@ -200,6 +200,14 @@ const canvasChecks = [
         },
       ],
       [
+        'kanban group visibility (I17)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?hide=1`, 900)
+          await waitFor(['HIDE PASS', 'SELFTEST DONE'])
+          return 'hidden: no dest/hit/pixels; shown: restored'
+        },
+      ],
+      [
         'kanban fit/reset view (I16)',
         async () => {
           await navigate(`${BASE}/cmd/kanban/index.html?fit=1`, 900)
@@ -277,6 +285,12 @@ await check('overlay clip-path (I13)', async () => {
     throw new Error(`overlay clip-path missing: "${path}"`)
   }
   return 'clip-path polygon + hit filtering'
+})
+
+await check('overlay group visibility (I18)', async () => {
+  await navigate(`${BASE}/cmd/fallback/index.html?backend=overlay&hide=1`, 900)
+  await waitFor(['HIDE PASS', 'backend=overlay', 'SELFTEST DONE'])
+  return 'DOM visibility + hit filtering'
 })
 
 await check('fallback forced overlay + trusted drag', async () => {

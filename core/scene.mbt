@@ -107,6 +107,11 @@ pub struct Scene {
   /// Live hit-test stack model (front-most first), carried across frames so
   /// `preserve_hit_order` keeps its slot. Reset when the scene is rebuilt.
   priv mut hit_stack : Array[NodeId]
+  /// Named groups hidden from painting/hit testing (`set_group_visible`).
+  priv hidden_groups : Map[Int32, Bool]
+  /// Element ids drawn by the previous plan, so hiding a subtree can clear
+  /// the geometry the browser still holds for it.
+  priv mut drawn : Map[Int32, Unit]
 }
 
 ///|
@@ -152,6 +157,8 @@ pub fn Scene::new(root~ : SceneNode) -> Scene {
     group_override: Map([]),
     base_groups,
     hit_stack: [],
+    hidden_groups: Map([]),
+    drawn: Map([]),
   }
 }
 
@@ -212,6 +219,24 @@ pub fn Scene::set_camera(self : Self, m : @geom.Mat3) -> Unit {
 /// Current camera transform (identity by default).
 pub fn Scene::camera(self : Self) -> @geom.Mat3 {
   self.camera
+}
+
+///|
+/// Shows or hides an id-bearing group (`group_named` / `clip_named`) and its
+/// whole subtree. Hidden subtrees emit no draw ops; elements that were drawn
+/// before get a `ClearGeometry` so browser hit testing/a11y drop them too.
+/// Returns false for unknown ids and structural (id-less) groups.
+pub fn Scene::set_group_visible(
+  self : Self,
+  id : NodeId,
+  visible : Bool,
+) -> Bool {
+  if self.base_groups.get(id.value) is None {
+    return false
+  }
+  self.hidden_groups[id.value] = !visible
+  self.all_dirty = true
+  true
 }
 
 ///|

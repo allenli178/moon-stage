@@ -165,6 +165,18 @@ pub fn Mounted::set_group_transform(
 }
 
 ///|
+pub fn Mounted::set_group_visible(
+  self : Self,
+  id : @core.NodeId,
+  visible : Bool,
+) -> Bool {
+  match self {
+    Canvas(stage) => stage.set_group_visible(id, visible)
+    Overlay(stage) => stage.set_group_visible(id, visible)
+  }
+}
+
+///|
 pub fn Mounted::dest_of(self : Self, id : @core.NodeId) -> @geom.Rect? {
   match self {
     Canvas(stage) => stage.dest_of(id)

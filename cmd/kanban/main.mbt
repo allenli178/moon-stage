@@ -221,6 +221,53 @@ fn run_camera_selftest(board : Board) -> Unit {
 }
 
 ///|
+/// `?hide=1`: hide the todo column group, then show it again. Hidden cards
+/// must lose their dest, hit, and painted pixels; showing restores all three.
+fn run_visibility_selftest(board : Board) -> Unit {
+  @driver.set_timeout(300, () => {
+    let handle : @core.NodeId = { value: 8, }
+    guard board.columns.get(handle.value) is Some(entry) else {
+      board_log(board, "HIDE FAIL: column entry missing")
+      board_log(board, "SELFTEST DONE")
+      return
+    }
+    let group = entry.0
+    let card : @core.NodeId = { value: 0, }
+    let dpr = board.stage.viewport().dpr
+    let _ = board.stage.set_group_visible(group, false)
+    let hidden_dest = board.stage.dest_of(card) is None
+    let hidden_hit = board.stage.hit_test({ x: 100.0, y: 50.0, }) is None
+    let hidden_alpha = @driver.canvas_alpha_at(
+        board.canvas,
+        100.0 * dpr,
+        50.0 * dpr,
+      ) ==
+      0
+    let _ = board.stage.set_group_visible(group, true)
+    let shown_dest = board.stage.dest_of(card) is Some(_)
+    let shown_hit = board.stage.hit_test({ x: 100.0, y: 50.0, }) is Some(hit) &&
+      hit == card
+    let shown_alpha = @driver.canvas_alpha_at(
+        board.canvas,
+        100.0 * dpr,
+        50.0 * dpr,
+      ) >
+      0
+    let ok = hidden_dest &&
+      hidden_hit &&
+      hidden_alpha &&
+      shown_dest &&
+      shown_hit &&
+      shown_alpha
+    board_log(
+      board,
+      "\{if ok { "HIDE PASS" } else { "HIDE FAIL" }}: hidden(dest=\{hidden_dest} hit=\{hidden_hit} alpha=\{hidden_alpha}) shown(dest=\{shown_dest} hit=\{shown_hit} alpha=\{shown_alpha})",
+    )
+    board_log(board, "SELFTEST DONE")
+  })
+}
+
+///|
 /// `?fit=1`: perturb the camera, fit all cards, assert every dest is inside
 /// the viewport, then reset and assert card0 is back at its scene position.
 fn run_fit_selftest(board : Board) -> Unit {
@@ -306,6 +353,8 @@ fn main {
     run_camera_selftest(board)
   } else if @driver.js_int_param("fit") == 1 {
     run_fit_selftest(board)
+  } else if @driver.js_int_param("hide") == 1 {
+    run_visibility_selftest(board)
   } else if selftest_mode {
     schedule_selftest(board)
   } else if @driver.js_int_param("hit") == 1 {

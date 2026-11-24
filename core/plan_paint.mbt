@@ -134,6 +134,21 @@ priv struct FlattenCtx {
   node_dirty : Map[Int32, Unit]
   overrides : Map[Int32, HtmlProps]
   group_overrides : Map[Int32, @geom.Mat3]
+  hidden : Map[Int32, Bool]
+  /// Filled with every id drawn by this plan.
+  drawn : Map[Int32, Unit]
+}
+
+///|
+fn group_is_hidden(id : NodeId?, ctx : FlattenCtx) -> Bool {
+  match id {
+    Some(gid) =>
+      match ctx.hidden.get(gid.value) {
+        Some(hidden) => hidden
+        None => false
+      }
+    None => false
+  }
 }
 
 ///|
@@ -178,6 +193,7 @@ fn flatten(
           ),
         )
       }
+      ctx.drawn[id.value] = ()
       if m.is_axis_aligned() {
         ops.push(
           DrawElement(
@@ -201,6 +217,9 @@ fn flatten(
       }
     }
     Group(id~, m~, children~) => {
+      if group_is_hidden(id, ctx) {
+        return
+      }
       let m = match id {
         Some(gid) =>
           match ctx.group_overrides.get(gid.value) {
@@ -215,6 +234,9 @@ fn flatten(
       }
     }
     Clip(id~, m~, rect~, children~) => {
+      if group_is_hidden(id, ctx) {
+        return
+      }
       let m = match id {
         Some(gid) =>
           match ctx.group_overrides.get(gid.value) {
@@ -243,17 +265,28 @@ fn flatten(
 /// order, so the last drawn (front-most in z) is hit-tested first.
 pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
   let ops : Array[PlanOp] = []
+  let drawn : Map[Int32, Unit] = Map([])
   let ctx : FlattenCtx = {
     dpr: viewport.dpr,
     all_dirty: self.all_dirty,
     node_dirty: self.node_dirty,
     overrides: self.props_override,
     group_overrides: self.group_override,
+    hidden: self.hidden_groups,
+    drawn,
   }
   // The camera prefixes the whole scene: scene space -> canvas CSS space.
   flatten(self.root, self.camera, ctx, ops)
+  // Elements that vanished (hidden subtree): drop the browser geometry the
+  // previous plan left behind, so the hit stack and a11y stop seeing them.
+  for id, _unit in self.drawn {
+    if drawn.get(id) is None {
+      ops.push(ClearGeometry(id={ value: id, }))
+    }
+  }
   let hit_stack = hit_stack_next(self.hit_stack, ops)
   self.hit_stack = hit_stack
+  self.drawn = drawn
   self.all_dirty = false
   self.node_dirty = Map([])
   { ops, hit_stack, }

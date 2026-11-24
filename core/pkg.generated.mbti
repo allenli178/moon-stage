@@ -59,6 +59,7 @@ pub fn Scene::replace_group(Self, NodeId, @geom.Mat3) -> Bool
 pub fn Scene::replace_props(Self, NodeId, HtmlProps) -> Bool
 pub fn Scene::replace_props_many(Self, Array[(NodeId, HtmlProps)]) -> Int32
 pub fn Scene::set_camera(Self, @geom.Mat3) -> Unit
+pub fn Scene::set_group_visible(Self, NodeId, Bool) -> Bool
 pub fn Scene::size(Self) -> Int32
 
 #derive(@debug.Debug)

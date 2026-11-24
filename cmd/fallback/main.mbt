@@ -18,6 +18,8 @@ priv struct Demo {
   host : @driver.Element
   /// First card, used by the clip check.
   card0 : @driver.Element
+  /// Named root group, used by the visibility check.
+  root_group : @core.NodeId
   mut drag : @core.NodeId?
   mut grab : @geom.Vec2
   mut origin_x : Double
@@ -218,9 +220,12 @@ fn main {
     @driver.console_log("fallback: missing #card0")
     return
   }
-  mounted.set_scene(
-    root=@core.SceneBuilder::group(@geom.Mat3::identity(), nodes),
-  )
+  let root = builder.group_named(@geom.Mat3::identity(), nodes)
+  guard root.id() is Some(root_group) else {
+    @driver.console_log("fallback: root group has no id")
+    return
+  }
+  mounted.set_scene(root~)
 
   let demo : Demo = {
     mounted,
@@ -230,6 +235,7 @@ fn main {
       canvas.as_element()
     },
     card0: first_card,
+    root_group,
     drag: None,
     grab: { x: 0.0, y: 0.0, },
     origin_x: 0.0,
@@ -253,7 +259,32 @@ fn main {
     run_selftest(demo)
   } else if clip_mode {
     run_clip_selftest(demo)
+  } else if @driver.js_int_param("hide") == 1 {
+    run_visibility_selftest(demo)
   }
+}
+
+///|
+/// `?hide=1`: hide the whole board group, then show it. Hit testing must drop
+/// it; on the overlay backend the DOM nodes must actually be hidden.
+fn run_visibility_selftest(demo : Demo) -> Unit {
+  @driver.set_timeout(300, () => {
+    let id : @core.NodeId = { value: 0, }
+    let overlay = demo.mounted.backend() == "overlay"
+    let _ = demo.mounted.set_group_visible(demo.root_group, false)
+    let hidden_hit = demo.mounted.hit_test({ x: 60.0, y: 60.0, }) is None
+    let hidden_style = demo.card0.computed_style("visibility") == "hidden"
+    let _ = demo.mounted.set_group_visible(demo.root_group, true)
+    let shown_hit = demo.mounted.hit_test({ x: 60.0, y: 60.0, }) is Some(hit) &&
+      hit == id
+    let shown_style = demo.card0.computed_style("visibility") == "visible"
+    let style_ok = if overlay { hidden_style && shown_style } else { true }
+    let ok = hidden_hit && shown_hit && style_ok
+    @driver.console_log(
+      "\{if ok { "HIDE PASS" } else { "HIDE FAIL" }}: backend=\{demo.mounted.backend()} hidden_hit=\{hidden_hit} shown_hit=\{shown_hit} style_ok=\{style_ok}",
+    )
+    @driver.console_log("SELFTEST DONE")
+  })
 }
 
 ///|

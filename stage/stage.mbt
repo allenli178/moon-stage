@@ -418,6 +418,23 @@ pub fn Stage::set_group_transform(
 }
 
 ///|
+/// Shows/hides a named group subtree. Hiding clears the browser geometry of
+/// its elements, so native hit testing/a11y drop them immediately.
+pub fn Stage::set_group_visible(
+  self : Self,
+  id : @core.NodeId,
+  visible : Bool,
+) -> Bool {
+  if self.scene.set_group_visible(id, visible) {
+    self.repaint()
+    self.canvas.request_paint()
+    true
+  } else {
+    false
+  }
+}
+
+///|
 /// Current props of `id` — read transforms during interaction.
 pub fn Stage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
   self.scene.props(id)

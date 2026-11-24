@@ -510,3 +510,35 @@ test "nested clip groups nest push/pop" {
   assert_true(plan.ops[3] is @core.PopClip)
   assert_true(plan.ops[4] is @core.PopClip)
 }
+
+///|
+test "hiding a named group drops draws, clears old geometry, and restores" {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  guard card.id() is Some(card_id) else { fail("card has an id") }
+  let group = builder.group_named(@geom.Mat3::translate(10.0, 20.0), [card])
+  guard group.id() is Some(group_id) else { fail("group has an id") }
+  let scene = @core.Scene::new(root=group)
+  let viewport : @core.Viewport = {
+    size: { width: 100.0, height: 100.0, },
+    dpr: 1.0,
+  }
+  let first = scene.plan_paint(viewport)
+  assert_eq(first.ops.length(), 1)
+  assert_eq(first.hit_stack.length(), 1)
+  assert_true(scene.set_group_visible(group_id, false))
+  let hidden = scene.plan_paint(viewport)
+  assert_eq(hidden.ops.length(), 1)
+  assert_true(hidden.ops[0] is @core.ClearGeometry(id~) && id == card_id)
+  assert_eq(hidden.hit_stack.length(), 0)
+  // The clear is emitted once, not on every idle frame.
+  assert_eq(scene.plan_paint(viewport).ops.length(), 0)
+  assert_true(scene.set_group_visible(group_id, true))
+  let shown = scene.plan_paint(viewport)
+  assert_eq(shown.ops.length(), 1)
+  assert_eq(shown.hit_stack.length(), 1)
+  // Unknown / structural ids are rejected.
+  assert_false(scene.set_group_visible(card_id, false))
+}

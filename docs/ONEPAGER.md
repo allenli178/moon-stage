@@ -33,7 +33,7 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
   虚拟时间测量陷阱——为后来的 MoonBit Web 项目铺路。
 
 **04 验证**
-- 46 项纯 MoonBit 测试（I1–I3：调度结构 / 几何性质 / 命中栈语义）。
+- 47 项纯 MoonBit 测试（I1–I3：调度结构 / 几何性质 / 命中栈语义）。
 - I7 元素尺寸随 DOM reflow 同步（`?sizes=1`）：只改 CSS，props / dest / 命中框三者一致。
 - I8 旋转链路（`?rotate=1`）：几何矩阵旋转、像素确实旋转（AABB 角透明）、命中按四边形判定。
 - I9 自动后端：`mount_any` 选中 canvas / `?backend=overlay` 强制 overlay，
@@ -46,6 +46,8 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 - I14 kanban 列头拖拽：整列移动 40px，另一列不动。
 - I15 kanban 相机：右键拖拽平移 (40,25)，空白处滚轮 1.1x 缩放且锚点稳定。
 - I16 适配/复位：扰动相机后一键 fit 使 8 张卡全部落入视口，reset 回到原点。
+- I17/I18 组可见性：隐藏后 dest/命中/像素全部消失（canvas 清几何，overlay
+  用 DOM visibility），显示后恢复。
 - preserveHitTestOrder 命中栈由纯函数 `hit_stack_next` 建模（保留槽位 /
   重新压栈 / 清除），canvas 与 overlay 各自按自身语义命中。
 - `e2e/accept.mjs` 一条命令跑完全部验收（无 API 时跳过 canvas 项、仍跑
@@ -79,7 +81,7 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 
 ## Roadmap
 
-- 0.2+：组透明度/可见性、视口剔除与 FFI 批处理、
+- 0.2+：组透明度（需真实组合成）、视口剔除与 FFI 批处理、
   键盘焦点与多指手势；API 冻结前不做最终展示 demo。
 - 其余浏览器实现缺口探测随 Chromium 补齐自动转 PASS（I6 已转 PASS）
 - OffscreenCanvas/worker 快照路径（`captureElementImage` transfer）

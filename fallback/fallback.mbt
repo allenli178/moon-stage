@@ -157,6 +157,11 @@ fn OverlayStage::repaint(self : Self) -> Unit {
   let dests : Map[Int32, @geom.Rect] = Map([])
   let transforms : Map[Int32, (@geom.Mat3, @geom.Size)] = Map([])
   self.clips = Map([])
+  // Hidden groups are implemented by visibility on the real DOM nodes; start
+  // every bound element hidden and reveal the ones this plan draws.
+  for _id, el in self.elements {
+    el.set_style("visibility", "hidden")
+  }
   let clip_stack : Map[Int32, (@geom.Mat3, @geom.Rect)] = Map([])
   let mut clip_depth = 0
   let mut order = 0
@@ -172,6 +177,7 @@ fn OverlayStage::repaint(self : Self) -> Unit {
           "translate(\{dest.x}px, \{dest.y}px) scale(\{sx}, \{sy})",
         )
         el.set_style("zIndex", order.to_string())
+        el.set_style("visibility", "visible")
         let m_elem = @geom.Mat3::translate(dest.x, dest.y).mul(
           @geom.Mat3::scale(sx, sy),
         )
@@ -191,6 +197,7 @@ fn OverlayStage::repaint(self : Self) -> Unit {
           "matrix(\{m.a}, \{m.b}, \{m.c}, \{m.d}, \{m.e}, \{m.f}) scale(\{sx}, \{sy})",
         )
         el.set_style("zIndex", order.to_string())
+        el.set_style("visibility", "visible")
         dests[id.value] = @geom.Rect::border_box(
           origin={ x: 0.0, y: 0.0, },
           size~,
@@ -332,6 +339,21 @@ pub fn OverlayStage::set_props_many(
     self.repaint()
   }
   applied
+}
+
+///|
+/// Shows/hides a named group subtree on the overlay backend.
+pub fn OverlayStage::set_group_visible(
+  self : Self,
+  id : @core.NodeId,
+  visible : Bool,
+) -> Bool {
+  if self.scene.set_group_visible(id, visible) {
+    self.repaint()
+    true
+  } else {
+    false
+  }
 }
 
 ///|
