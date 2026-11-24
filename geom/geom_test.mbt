@@ -92,3 +92,11 @@ test "Mat3::is_axis_aligned accepts translate/scale and rejects rotation/shear" 
     .is_axis_aligned(),
   )
 }
+
+///|
+test "Mat3::around_point keeps the anchor fixed under scaling" {
+  let p : @geom.Vec2 = { x: 5.0, y: 5.0, }
+  let m = @geom.Mat3::around_point(p, @geom.Mat3::scale(2.0, 3.0))
+  assert_true(m.apply({ x: 5.0, y: 5.0, }).approx_eq(p))
+  assert_true(m.apply({ x: 6.0, y: 5.0, }).approx_eq({ x: 7.0, y: 5.0, }))
+}

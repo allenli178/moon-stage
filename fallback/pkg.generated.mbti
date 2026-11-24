@@ -24,9 +24,12 @@ pub fn Mounted::as_canvas(Self) -> @stage.Stage?
 pub fn Mounted::as_overlay(Self) -> OverlayStage?
 pub fn Mounted::backend(Self) -> String
 pub fn Mounted::bind(Self, id~ : @core.NodeId, element~ : @driver.Element) -> Unit
+pub fn Mounted::camera(Self) -> @geom.Mat3
 pub fn Mounted::dest_of(Self, @core.NodeId) -> @geom.Rect?
 pub fn Mounted::hit_test(Self, @geom.Vec2) -> @core.NodeId?
 pub fn Mounted::props(Self, @core.NodeId) -> @core.HtmlProps?
+pub fn Mounted::set_camera(Self, @geom.Mat3) -> Unit
+pub fn Mounted::set_group_transform(Self, @core.NodeId, @geom.Mat3) -> Bool
 pub fn Mounted::set_overlay_rect(Self, rect~ : @geom.Rect?) -> Unit
 pub fn Mounted::set_props(Self, id~ : @core.NodeId, props~ : @core.HtmlProps) -> Bool
 pub fn Mounted::set_props_many(Self, Array[(@core.NodeId, @core.HtmlProps)]) -> Int32
@@ -38,11 +41,14 @@ pub struct OverlayStage {
   // private fields
 }
 pub fn OverlayStage::bind(Self, id~ : @core.NodeId, element~ : @driver.Element) -> Unit
+pub fn OverlayStage::camera(Self) -> @geom.Mat3
 pub fn OverlayStage::dest_of(Self, @core.NodeId) -> @geom.Rect?
 pub fn OverlayStage::draw_background(Self, color~ : String) -> Unit
 pub fn OverlayStage::hit_test(Self, @geom.Vec2) -> @core.NodeId?
 pub fn OverlayStage::mount(canvas~ : @driver.HtmlCanvasElement, overlay~ : @driver.Element) -> Self raise
 pub fn OverlayStage::props(Self, @core.NodeId) -> @core.HtmlProps?
+pub fn OverlayStage::set_camera(Self, @geom.Mat3) -> Unit
+pub fn OverlayStage::set_group_transform(Self, @core.NodeId, @geom.Mat3) -> Bool
 pub fn OverlayStage::set_overlay_rect(Self, rect~ : @geom.Rect?) -> Unit
 pub fn OverlayStage::set_props(Self, id~ : @core.NodeId, props~ : @core.HtmlProps) -> Bool
 pub fn OverlayStage::set_props_many(Self, Array[(@core.NodeId, @core.HtmlProps)]) -> Int32

@@ -184,6 +184,22 @@ const canvasChecks = [
         },
       ],
       [
+        'camera pan + zoom (I10)',
+        async () => {
+          await navigate(`${BASE}/cmd/camera/index.html?selftest=1`, 900)
+          await waitFor(['CAMERA PASS', 'SELFTEST DONE'])
+          return 'pan (40,25), zoom 1.1x at cursor'
+        },
+      ],
+      [
+        'named group transform (I11)',
+        async () => {
+          await navigate(`${BASE}/cmd/camera/index.html?group=1`, 900)
+          await waitFor(['GROUP PASS', 'SELFTEST DONE'])
+          return 'left column moved, right column fixed'
+        },
+      ],
+      [
         'kanban trusted pierce + coords (I6)',
         async () => {
           await navigate(`${BASE}/cmd/kanban/index.html?hit=1`, 900)

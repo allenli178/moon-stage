@@ -278,6 +278,33 @@ pub fn OverlayStage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
 }
 
 ///|
+/// Sets the camera and repaints the overlay (no paint event exists here).
+pub fn OverlayStage::set_camera(self : Self, m : @geom.Mat3) -> Unit {
+  self.scene.set_camera(m)
+  self.repaint()
+}
+
+///|
+pub fn OverlayStage::camera(self : Self) -> @geom.Mat3 {
+  self.scene.camera()
+}
+
+///|
+/// Moves an id-bearing group in one call, mirroring the canvas stage.
+pub fn OverlayStage::set_group_transform(
+  self : Self,
+  id : @core.NodeId,
+  m : @geom.Mat3,
+) -> Bool {
+  if self.scene.replace_group(id, m) {
+    self.repaint()
+    true
+  } else {
+    false
+  }
+}
+
+///|
 /// Current viewport (CSS size; overlay dpr is always 1).
 pub fn OverlayStage::viewport(self : Self) -> @core.Viewport {
   self.viewport

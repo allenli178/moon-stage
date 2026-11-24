@@ -13,5 +13,6 @@ cmd/kanban/kanban.js
 cmd/bench/bench.js
 cmd/glass/glass.js
 cmd/fallback/fallback.js
+cmd/camera/camera.js
 ci-chrome.log
 ci-http.log

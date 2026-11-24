@@ -35,13 +35,24 @@ pub fn SceneBuilder::html(self : Self, props : HtmlProps) -> SceneNode {
 }
 
 ///|
-/// Groups don't need ids, so this constructor is static: it only composes
-/// a transform over already-built children.
+/// Structural group: no id, so its transform is fixed at construction. Cheap
+/// and enough for layout-only nesting.
 pub fn SceneBuilder::group(
   m : @geom.Mat3,
   children : Array[SceneNode],
 ) -> SceneNode {
-  Group(m~, children~)
+  Group(id=None, m~, children~)
+}
+
+///|
+/// Allocates an id for the group so `Scene::replace_group` can move it later
+/// (a column, a panel, a camera rig). `node.id()` returns that id.
+pub fn SceneBuilder::group_named(
+  self : Self,
+  m : @geom.Mat3,
+  children : Array[SceneNode],
+) -> SceneNode {
+  Group(id=Some(self.alloc()), m~, children~)
 }
 
 ///|
@@ -66,6 +77,12 @@ pub struct Scene {
   /// Props captured at construction, indexed by id — makes `props` and the
   /// "does this id exist" check O(1) even for nodes that were never updated.
   priv base_props : Map[Int32, HtmlProps]
+  /// Scene-space -> canvas transform applied before the root (pan/zoom).
+  priv mut camera : @geom.Mat3
+  /// Transforms of `group_named` groups, applied on top of the tree.
+  priv group_override : Map[Int32, @geom.Mat3]
+  /// Group transforms captured at construction, for O(1) existence checks.
+  priv base_groups : Map[Int32, @geom.Mat3]
 }
 
 ///|
@@ -80,15 +97,36 @@ fn collect_props(node : SceneNode, out : Map[Int32, HtmlProps]) -> Unit {
 }
 
 ///|
+fn collect_groups(node : SceneNode, out : Map[Int32, @geom.Mat3]) -> Unit {
+  match node {
+    Html(..) => ()
+    Group(id~, m~, children~) => {
+      match id {
+        Some(gid) => out[gid.value] = m
+        None => ()
+      }
+      for child in children {
+        collect_groups(child, out)
+      }
+    }
+  }
+}
+
+///|
 pub fn Scene::new(root~ : SceneNode) -> Scene {
   let base_props : Map[Int32, HtmlProps] = Map([])
   collect_props(root, base_props)
+  let base_groups : Map[Int32, @geom.Mat3] = Map([])
+  collect_groups(root, base_groups)
   {
     root,
     all_dirty: true,
     node_dirty: Map([]),
     props_override: Map([]),
     base_props,
+    camera: @geom.Mat3::identity(),
+    group_override: Map([]),
+    base_groups,
   }
 }
 
@@ -135,6 +173,33 @@ pub fn Scene::replace_props_many(
     }
   }
   applied
+}
+
+///|
+/// Sets the scene -> canvas camera (pan/zoom). Marks every node dirty so
+/// `preserve_hit_order` geometry is re-emitted with the new transform.
+pub fn Scene::set_camera(self : Self, m : @geom.Mat3) -> Unit {
+  self.camera = m
+  self.all_dirty = true
+}
+
+///|
+/// Current camera transform (identity by default).
+pub fn Scene::camera(self : Self) -> @geom.Mat3 {
+  self.camera
+}
+
+///|
+/// Replaces an id-bearing group's transform (`SceneBuilder::group_named`).
+/// Marks the scene dirty because every descendant dest moves. Returns false
+/// for unknown ids and for structural (id-less) groups.
+pub fn Scene::replace_group(self : Self, id : NodeId, m : @geom.Mat3) -> Bool {
+  if self.base_groups.get(id.value) is None {
+    return false
+  }
+  self.group_override[id.value] = m
+  self.all_dirty = true
+  true
 }
 
 ///|

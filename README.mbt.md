@@ -16,7 +16,7 @@ geom     Mat3/Vec2/Rect — pure 2D affine math, DOMMatrix-aligned
 core     SceneNode ADT + plan_paint — PURE scheduler, zero FFI
 driver   extern "js" FFI shell (drawElementImage, updateElementGeometry,
          paint/pointer/wheel/resize bridges, feature detection)
-stage    Stage facade — mount/set_scene/set_props(_many)/hit_test,
+stage    Stage facade — mount/set_scene/set_props(_many)/hit_test/set_camera,
          per-element layout observation, rotated draw path
 fallback OverlayStage — the SAME PaintPlan executed as DOM overlay
          (CSS transforms); `mount_any` picks canvas or overlay
@@ -131,6 +131,15 @@ testing/a11y, and `Stage::hit_test` inverse-maps the point into element space
 (`kanban/?rotate=1` checks pixels, geometry and hits). `dest_of` still returns
 the AABB for rotated nodes — use `hit_test` for exactness.
 
+### Camera and named groups
+
+The scene has a camera (`Stage::set_camera`) applied before the root, so pan
+and zoom are one matrix update and `dest_of`/`hit_test` describe what is on
+screen. `Mat3::around_point` builds zoom-at-cursor transforms. Columns and
+panels built with `SceneBuilder::group_named` get an `NodeId` and can be moved
+later with `Stage::set_group_transform`, without touching each child's props
+(`camera/?selftest=1`, `camera/?group=1`).
+
 ### Group drags
 
 `set_props` writes into an O(1) props override table; `set_props_many`
@@ -155,6 +164,8 @@ stage.bind(id~, element=form)           // NodeId -> drawable element
 stage.set_scene(root~)                  // marks dirty, paints, requestPaint
 stage.set_props(id~, props~)            // drag/scale hot path (O(1))
 stage.set_props_many(updates)           // group drag: one repaint
+stage.set_camera(m)                     // pan/zoom the whole scene
+stage.set_group_transform(gid, m)       // move a named column/panel
 stage.hit_test({ x, y })                // local hit model (front-most first, quad-aware)
 stage.unmount()                         // disconnect observers + paint handler
 ```
@@ -177,6 +188,7 @@ from that element while the event still bubbles to the canvas.
 | hello | `moon build --target js cmd/hello` | form painted into canvas, input stays live |
 | drag | `moon build --target js cmd/drag` | pointer drag + wheel scale, scripted selftest |
 | fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0 |
+| camera | `moon build --target js cmd/camera` | pan/zoom camera, zoom-at-cursor, named column group; `?selftest=1` `?group=1` |
 | kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, group drag, Ctrl+F, selection via CSS class; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` |
 | bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
@@ -198,6 +210,8 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 | I7 | element reflow (CSS-only width change) reaches `props.size`, the dest rect and the hit box | headless Chrome 158 (`?sizes=1`) — PASS |
 | I8 | rotated node: geometry matrix rotated, pixels rotated (AABB corner empty), quad-accurate hit test | headless Chrome 158 (`?rotate=1`) — PASS |
 | I9 | auto backend selection plus trusted drag on both runners | headless Chrome 158 (`cmd/fallback`, canvas + `?backend=overlay`) — PASS |
+| I10 | camera pan/zoom: dests follow the matrix, zoom keeps the cursor hit | headless Chrome 158 (`camera/?selftest=1`) — PASS |
+| I11 | named group transform moves its subtree only | headless Chrome 158 (`camera/?group=1`) — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a
@@ -234,9 +248,10 @@ dependencies.
 - `preserveHitTestOrder` semantics are modeled and emitted, but the local
   hit model assumes frame-fresh ordering.
 - Rotated nodes are painted through the context transform; the snapshot is
-  not re-rastered at the rotated resolution, so extreme scales soften. Group
-  transforms are still fixed at construction — move children, or rebuild with
-  `set_scene`.
+  not re-rastered at the rotated resolution, so extreme scales soften.
+- Named groups can be transformed, but there is no per-group clip or opacity
+  yet: clips are per element and only affect hit testing (`canvasClip` never
+  clips rendering). Viewport clipping relies on the canvas bitmap bounds.
 
 ## License
 

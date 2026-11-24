@@ -21,6 +21,7 @@ pub(all) struct Mat3 {
 }
 pub fn Mat3::apply(Self, Vec2) -> Vec2
 pub fn Mat3::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn Mat3::around_point(Vec2, Self) -> Self
 pub fn Mat3::determinant(Self) -> Double
 pub fn Mat3::identity() -> Self
 pub fn Mat3::inverse(Self) -> Self?

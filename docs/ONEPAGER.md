@@ -14,6 +14,8 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
   组拖拽；元素级 ResizeObserver 把 DOM reflow 同步回场景。
 - 旋转/斜切走 `DrawElementTransformed`：画布 CTM 绘制 + 浏览器自动几何，
   命中用逆变换判定四边形，AABB 只用于布局兜底。
+- 相机前缀整个场景（`set_camera`），`around_point` 实现光标缩放；命名组
+  （`group_named`）可整体 `set_group_transform`，命中/绘制自动跟随。
 - `driver` 薄 FFI 壳：`extern "js"` 全套绑定 + nullable 编组模式 + 快照竞态
   处理；`geom`/`core` 后端无关（wasm-gc/native 可编）。
 - 生成的 `.mbti` 即形式化 API 文档，评审可直接 diff。
@@ -33,6 +35,8 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 - I8 旋转链路（`?rotate=1`）：几何矩阵旋转、像素确实旋转（AABB 角透明）、命中按四边形判定。
 - I9 自动后端：`mount_any` 选中 canvas / `?backend=overlay` 强制 overlay，
   两种后端都通过可信指针拖拽验收。
+- I10 相机：平移 (40,25)、光标处 1.1x 缩放，dest 跟随且光标下命中不变。
+- I11 命名组：整列移动 40px，列内卡片同步、另一列不动。
 - `e2e/accept.mjs` 一条命令跑完全部验收（无 API 时跳过 canvas 项、仍跑
   overlay），CI 在每次 push/PR 执行 `moon check --deny-warn` + 测试 + 构建
   + 浏览器验收。

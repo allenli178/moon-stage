@@ -48,11 +48,14 @@ pub fn PlanOp::approx_eq(Self, Self, eps? : Double) -> Bool
 pub struct Scene {
   // private fields
 }
+pub fn Scene::camera(Self) -> @geom.Mat3
 pub fn Scene::new(root~ : SceneNode) -> Self
 pub fn Scene::plan_paint(Self, Viewport) -> PaintPlan
 pub fn Scene::props(Self, NodeId) -> HtmlProps?
+pub fn Scene::replace_group(Self, NodeId, @geom.Mat3) -> Bool
 pub fn Scene::replace_props(Self, NodeId, HtmlProps) -> Bool
 pub fn Scene::replace_props_many(Self, Array[(NodeId, HtmlProps)]) -> Int32
+pub fn Scene::set_camera(Self, @geom.Mat3) -> Unit
 pub fn Scene::size(Self) -> Int32
 
 #derive(@debug.Debug)
@@ -60,13 +63,14 @@ pub struct SceneBuilder {
   // private fields
 }
 pub fn SceneBuilder::group(@geom.Mat3, Array[SceneNode]) -> SceneNode
+pub fn SceneBuilder::group_named(Self, @geom.Mat3, Array[SceneNode]) -> SceneNode
 pub fn SceneBuilder::html(Self, HtmlProps) -> SceneNode
 pub fn SceneBuilder::new() -> Self
 
 #derive(@debug.Debug)
 pub(all) enum SceneNode {
   Html(id~ : NodeId, props~ : HtmlProps)
-  Group(m~ : @geom.Mat3, children~ : Array[SceneNode])
+  Group(id~ : NodeId?, m~ : @geom.Mat3, children~ : Array[SceneNode])
 }
 pub fn SceneNode::count_html(Self) -> Int32
 pub fn SceneNode::id(Self) -> NodeId?

@@ -262,3 +262,89 @@ test "replace_props z re-sorts paint order through the override table" {
   assert_eq(after[0].value, 1)
   assert_eq(after[1].value, 0)
 }
+
+///|
+test "camera prefixes the scene and moves dest rects" {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(
+      size={ width: 50.0, height: 30.0, },
+      transform=@geom.Mat3::translate(10.0, 20.0),
+    ),
+  )
+  let scene = @core.Scene::new(root=card)
+  let viewport : @core.Viewport = {
+    size: { width: 400.0, height: 300.0, },
+    dpr: 1.0,
+  }
+  let camera = @geom.Mat3::translate(100.0, 200.0).mul(
+    @geom.Mat3::scale(2.0, 2.0),
+  )
+  scene.set_camera(camera)
+  let plan = scene.plan_paint(viewport)
+  match plan.ops[0] {
+    @core.DrawElement(dest~, ..) =>
+      assert_true(
+        dest.approx_eq(
+          @geom.Rect::new(x=120.0, y=240.0, width=100.0, height=60.0),
+        ),
+      )
+    _ => fail("expected DrawElement")
+  }
+  assert_true(scene.camera().approx_eq(camera))
+}
+
+///|
+test "set_camera re-emits preserve_hit_order geometry after a clean frame" {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(
+      size={ width: 10.0, height: 10.0, },
+      preserve_hit_order=true,
+    ),
+  )
+  let scene = @core.Scene::new(root=card)
+  let viewport : @core.Viewport = {
+    size: { width: 100.0, height: 100.0, },
+    dpr: 1.0,
+  }
+  assert_eq(scene.plan_paint(viewport).ops.length(), 2)
+  assert_eq(scene.plan_paint(viewport).ops.length(), 1)
+  scene.set_camera(@geom.Mat3::translate(5.0, 6.0))
+  assert_eq(scene.plan_paint(viewport).ops.length(), 2)
+}
+
+///|
+test "group_named can be moved later; structural groups cannot" {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let group = builder.group_named(@geom.Mat3::translate(10.0, 10.0), [card])
+  guard group.id() is Some(group_id) else { fail("named group has an id") }
+  let structural = @core.SceneBuilder::group(@geom.Mat3::identity(), [
+    builder.html(@core.HtmlProps::make(size={ width: 10.0, height: 10.0, })),
+  ])
+  assert_true(structural.id() is None)
+  let scene = @core.Scene::new(root=group)
+  let viewport : @core.Viewport = {
+    size: { width: 400.0, height: 300.0, },
+    dpr: 1.0,
+  }
+  match scene.plan_paint(viewport).ops[0] {
+    @core.DrawElement(dest~, ..) =>
+      assert_true(
+        dest.approx_eq(@geom.Rect::new(x=10.0, y=10.0, width=10.0, height=10.0)),
+      )
+    _ => fail("expected DrawElement")
+  }
+  assert_true(scene.replace_group(group_id, @geom.Mat3::translate(30.0, 40.0)))
+  match scene.plan_paint(viewport).ops[0] {
+    @core.DrawElement(dest~, ..) =>
+      assert_true(
+        dest.approx_eq(@geom.Rect::new(x=30.0, y=40.0, width=10.0, height=10.0)),
+      )
+    _ => fail("expected DrawElement")
+  }
+  assert_false(scene.replace_group({ value: 99, }, @geom.Mat3::identity()))
+}

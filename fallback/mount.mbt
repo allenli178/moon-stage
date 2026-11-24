@@ -137,6 +137,34 @@ pub fn Mounted::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
 }
 
 ///|
+pub fn Mounted::set_camera(self : Self, m : @geom.Mat3) -> Unit {
+  match self {
+    Canvas(stage) => stage.set_camera(m)
+    Overlay(stage) => stage.set_camera(m)
+  }
+}
+
+///|
+pub fn Mounted::camera(self : Self) -> @geom.Mat3 {
+  match self {
+    Canvas(stage) => stage.camera()
+    Overlay(stage) => stage.camera()
+  }
+}
+
+///|
+pub fn Mounted::set_group_transform(
+  self : Self,
+  id : @core.NodeId,
+  m : @geom.Mat3,
+) -> Bool {
+  match self {
+    Canvas(stage) => stage.set_group_transform(id, m)
+    Overlay(stage) => stage.set_group_transform(id, m)
+  }
+}
+
+///|
 pub fn Mounted::dest_of(self : Self, id : @core.NodeId) -> @geom.Rect? {
   match self {
     Canvas(stage) => stage.dest_of(id)

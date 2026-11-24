@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage camera — pan and zoom</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 24px;
+        background: #fafafa;
+        color: #222;
+      }
+      #stage {
+        width: 640px;
+        height: 420px;
+        background: #fff;
+        border-radius: 10px;
+        display: block;
+        touch-action: none;
+        cursor: grab;
+      }
+      #stage form {
+        display: block;
+        margin: 0;
+        padding: 8px 12px;
+        width: 180px;
+        border: 1px solid #b6c8ee;
+        border-radius: 8px;
+        background: #eef4ff;
+      }
+      #stage label {
+        font: 600 12px system-ui, sans-serif;
+        display: block;
+        margin-bottom: 3px;
+      }
+      #stage input {
+        font: 12px system-ui, sans-serif;
+        padding: 3px 7px;
+        border: 1px solid #c8c8c8;
+        border-radius: 6px;
+        width: 150px;
+      }
+      #status,
+      #probe {
+        font: 12px ui-monospace, monospace;
+        color: #666;
+        margin: 8px 0 0;
+        max-width: 640px;
+        overflow-wrap: anywhere;
+      }
+      code {
+        background: #eee;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>moon-stage camera</h1>
+    <p>
+      A scene larger than the viewport under one camera. Drag the background to
+      pan, scroll to zoom at the cursor. Hit testing follows the camera, so the
+      card under the pointer is the card you see. Add
+      <code>?selftest=1</code> for the scripted pan/zoom check.
+    </p>
+    <canvas id="stage" content="drawable">
+      <form drawable id="card0"><label for="i0">0 · pan me</label><input id="i0" value="camera prefix" /></form>
+      <form drawable id="card1"><label for="i1">1 · zoom me</label><input id="i1" value="around the cursor" /></form>
+      <form drawable id="card2"><label for="i2">2 · still real DOM</label><input id="i2" value="focus and type" /></form>
+      <form drawable id="card3"><label for="i3">3 · searchable</label><input id="i3" value="ctrl+f works" /></form>
+      <form drawable id="card4"><label for="i4">4 · hit test</label><input id="i4" value="follows camera" /></form>
+      <form drawable id="card5"><label for="i5">5 · transform</label><input id="i5" value="translate + scale" /></form>
+      <form drawable id="card6"><label for="i6">6 · offscreen</label><input id="i6" value="pan down to see" /></form>
+      <form drawable id="card7"><label for="i7">7 · offscreen</label><input id="i7" value="zoom out to see" /></form>
+    </canvas>
+    <p id="status">booting…</p>
+    <p id="probe"></p>
+    <script>
+      const statusEl = document.getElementById('status')
+      const probeEl = document.getElementById('probe')
+      const orig = console.log.bind(console)
+      const logLines = []
+      console.log = (...args) => {
+        const line = args.join(' ')
+        statusEl.textContent = line
+        logLines.push(line)
+        if (logLines.length > 12) logLines.shift()
+        probeEl.textContent = logLines.join(' | ')
+        orig(...args)
+      }
+    </script>
+    <script type="module" src="./camera.js"></script>
+  </body>
+</html>

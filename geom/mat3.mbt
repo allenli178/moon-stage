@@ -143,3 +143,13 @@ pub fn Mat3::opt_approx_eq(
 pub fn Mat3::is_axis_aligned(self : Self, eps~ : Double = 1.0e-9) -> Bool {
   self.b.abs() <= eps && self.c.abs() <= eps
 }
+
+///|
+/// Conjugates `inner` by a point: `translate(anchor) * inner * translate(-anchor)`.
+/// For a scale this zooms around `anchor` — the building block for
+/// zoom-at-cursor cameras.
+pub fn Mat3::around_point(anchor : Vec2, inner : Mat3) -> Mat3 {
+  Mat3::translate(anchor.x, anchor.y)
+  .mul(inner)
+  .mul(Mat3::translate(-anchor.x, -anchor.y))
+}

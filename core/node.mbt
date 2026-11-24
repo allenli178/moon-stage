@@ -59,12 +59,17 @@ pub fn HtmlProps::with_transform(
 }
 
 ///|
-/// A scene-graph node. `Group` composes child transforms
-/// (parent applied after child); `Html` is a drawable element leaf.
+/// A scene-graph node. `Group` composes child transforms (parent applied after
+/// child); `Html` is a drawable element leaf.
+///
+/// A group may carry an id (`SceneBuilder::group_named`) so its transform can
+/// be updated later with `Scene::replace_group` — useful for columns, panels
+/// and other containers that move as a unit. Ids are allocated by the builder,
+/// so a group built with the static `group` constructor is structural only.
 #derive(Debug)
 pub(all) enum SceneNode {
   Html(id~ : NodeId, props~ : HtmlProps)
-  Group(m~ : @geom.Mat3, children~ : Array[SceneNode])
+  Group(id~ : NodeId?, m~ : @geom.Mat3, children~ : Array[SceneNode])
 }
 
 ///|
@@ -72,7 +77,7 @@ pub(all) enum SceneNode {
 pub fn SceneNode::id(self : Self) -> NodeId? {
   match self {
     Html(id~, ..) => Some(id)
-    Group(..) => None
+    Group(id~, ..) => id
   }
 }
 

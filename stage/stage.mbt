@@ -314,6 +314,38 @@ pub fn Stage::set_props_many(
 }
 
 ///|
+/// Sets the scene -> canvas camera (pan/zoom) and repaints. Hit testing and
+/// both renderers follow it because the plan is computed under the camera.
+pub fn Stage::set_camera(self : Self, m : @geom.Mat3) -> Unit {
+  self.scene.set_camera(m)
+  self.repaint()
+  self.canvas.request_paint()
+}
+
+///|
+/// Current camera transform (identity until `set_camera`).
+pub fn Stage::camera(self : Self) -> @geom.Mat3 {
+  self.scene.camera()
+}
+
+///|
+/// Moves an id-bearing group (`SceneBuilder::group_named`) in one call —
+/// a whole column/panel without touching its children's props.
+pub fn Stage::set_group_transform(
+  self : Self,
+  id : @core.NodeId,
+  m : @geom.Mat3,
+) -> Bool {
+  if self.scene.replace_group(id, m) {
+    self.repaint()
+    self.canvas.request_paint()
+    true
+  } else {
+    false
+  }
+}
+
+///|
 /// Current props of `id` — read transforms during interaction.
 pub fn Stage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
   self.scene.props(id)
