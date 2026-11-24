@@ -120,6 +120,25 @@ fn run_i6(board : Board, doc : @driver.Document) -> Unit {
     return
   }
   let state : I6State = { done: false, }
+  // card_layout allocates ids in order, so #card6 is NodeId 6.
+  let card6 : @core.NodeId = { value: 6, }
+  board.canvas.set_onpointerdown_capture_probe((target, x, y) => {
+    match board.stage.dest_of(card6) {
+      Some(dest) => {
+        let dpr = board.stage.viewport().dpr
+        let css = dest.scaled_by(1.0 / dpr)
+        board_log(
+          board,
+          if css.contains_point({ x, y, }) {
+            "I6-COORD PASS: target=\{target} at (\{x},\{y}) inside card6 (\{css.x},\{css.y},\{css.width},\{css.height})"
+          } else {
+            "I6-COORD FAIL: target=\{target} at (\{x},\{y}) outside card6 (\{css.x},\{css.y},\{css.width},\{css.height})"
+          },
+        )
+      }
+      None => board_log(board, "I6-COORD SKIP: card6 was not drawn")
+    }
+  })
   doc.set_onpointerdown_capture(info => {
     board_log(board, "i6 doc-target: \{info}")
   })
@@ -134,7 +153,7 @@ fn run_i6(board : Board, doc : @driver.Document) -> Unit {
       ()
     } else {
       board_log(
-        board, "I6 BROWSER-PENDING: trusted events stopped at the canvas — this browser build does not pierce hit-testing into the drawable subtree (interaction works via Stage::hit_test, see the drag demo)",
+        board, "I6 BROWSER-PENDING: no trusted pointer event arrived within 2.2s (dispatch one at the card's drawn rect to run the pierce + coordinate checks)",
       )
       board_log(board, "SELFTEST DONE")
     }

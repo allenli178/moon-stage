@@ -160,10 +160,7 @@ pub fn OverlayStage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
 pub fn OverlayStage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
   for id in self.hit_stack {
     guard self.dests.get(id.value) is Some(dest) else { continue }
-    if css.x >= dest.x &&
-      css.x <= dest.x + dest.width &&
-      css.y >= dest.y &&
-      css.y <= dest.y + dest.height {
+    if dest.contains_point(css) {
       return Some(id)
     }
   }

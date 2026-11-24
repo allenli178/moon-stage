@@ -76,6 +76,7 @@ pub fn HtmlCanvasElement::set_content_drawable(Self) -> Unit
 pub fn HtmlCanvasElement::set_grid_size(Self, Int32, Int32) -> Unit
 pub fn HtmlCanvasElement::set_onpaint(Self, () -> Unit) -> Unit
 pub fn HtmlCanvasElement::set_onpointerdown(Self, (Double, Double, Int32) -> Unit) -> Unit
+pub fn HtmlCanvasElement::set_onpointerdown_capture_probe(Self, (String, Double, Double) -> Unit) -> Unit
 pub fn HtmlCanvasElement::set_onpointermove(Self, (Double, Double) -> Unit) -> Unit
 pub fn HtmlCanvasElement::set_onpointerup(Self, (Double, Double) -> Unit) -> Unit
 pub fn HtmlCanvasElement::set_onwheel(Self, (Double, Double, Double) -> Unit) -> Unit

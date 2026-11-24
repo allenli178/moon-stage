@@ -22,14 +22,18 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
   虚拟时间测量陷阱——为后来的 MoonBit Web 项目铺路。
 
 **04 验证**
-- 27 项纯 MoonBit 测试（I1–I3：调度结构 / 几何性质 / 命中栈语义）。
+- 28 项纯 MoonBit 测试（I1–I3：调度结构 / 几何性质 / 命中栈语义）。
 - 浏览器对拍 I4（8/8 卡 `getElementTransform` ≈ 推导）、I5（手动几何往返），
   WebGPU 动画路径 I5-3D PASS。
+- I6 真实指针穿透 PASS（Chrome 158 + CDP `Input`），并断言事件按
+  `clientX - canvas 边框` 换算后落在卡片内（`I6-COORD`）。
 - 双后端差分：canvas vs DOM overlay 4/4 一致（含拖拽后）。
-- 基准（真实时钟 CDP）：1000 卡 0.8ms/帧（fps 60 封顶）、冷启动 8.7ms；
-  5000 卡 20ms/帧、17.4ms。产物 gzip 20.5KB，零运行时依赖。
-- 浏览器实现边界如实报告：I6 命中穿透 PENDING（Edg 158）、元素纹理快照
-  边界——探测框架已就位，浏览器补齐后自检自动转 PASS。
+- 基准（真实时钟 CDP）：1000 卡 0.8ms/帧、冷启动 8.7ms；5000 卡 20ms/帧、
+  17.4ms（headless Edge）；Chrome 158/macOS 复跑为 0.88ms 与 4.8ms。
+  该指标是提交侧成本（plan + draw 调用），光栅/合成异步完成、不计入。
+  产物 gzip 20.5KB，零运行时依赖。
+- 浏览器实现边界如实报告：元素纹理快照边界（webgpu 上下文拿不到 paint
+  record）——glass demo 降级为仅几何同步并精确上报。
 
 ## Demo
 
@@ -45,6 +49,6 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 
 ## Roadmap
 
-- I6/I7 随 Chromium 补齐自动转 PASS（探测已就位）
+- I7 探测随 Chromium 补齐自动转 PASS（I6 已转 PASS）
 - OffscreenCanvas/worker 快照路径（`captureElementImage` transfer）
 - wasm-gc 调度核心（host-import FFI）与 WebGPU 绑定包

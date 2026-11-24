@@ -1,23 +1,36 @@
 ///|
-/// Pointer and wheel event bridges. Coordinates are `offsetX`/`offsetY` —
-/// CSS pixels relative to the canvas padding box, matching the scheduler's
-/// CSS-space dest rects (hit testing divides by dpr internally).
+/// Pointer and wheel event bridges. Coordinates are CSS pixels relative to
+/// the canvas padding box, matching the scheduler's CSS-space dest rects
+/// (hit testing divides by dpr internally).
+///
+/// They are derived from `clientX/clientY` minus the canvas border box, NOT
+/// from `offsetX/offsetY`. Once HTML-in-Canvas hit testing pierces into the
+/// drawable subtree, a pointerdown over a card targets that card's own DOM
+/// (form/label/input); the event still bubbles to the canvas, but `offsetX`
+/// is then measured from the INNER target, silently landing in the wrong
+/// space (a click at canvas (60,60) reports (5,9)). `clientX` is viewport-
+/// relative for every target, so it stays correct in both cases.
 
 ///|
 /// Pointer capture is taken automatically on pointerdown so drags continue
 /// outside the canvas bounds (failures with synthetic pointer ids are
-/// ignored). `f` receives (offsetX, offsetY, pressed button).
+/// ignored). `f` receives (x, y, pressed button) in canvas CSS pixels.
 #borrow(self, f)
 pub extern "js" fn HtmlCanvasElement::set_onpointerdown(
   self : Self,
   f : (Double, Double, Int32) -> Unit,
 ) -> Unit =
   #| (c, f) => {
+  #|   const rel = (e) => {
+  #|     const r = c.getBoundingClientRect()
+  #|     return [e.clientX - r.left - c.clientLeft, e.clientY - r.top - c.clientTop]
+  #|   }
   #|   c.addEventListener('pointerdown', (e) => {
   #|     try {
   #|       c.setPointerCapture(e.pointerId)
   #|     } catch {}
-  #|     f(e.offsetX, e.offsetY, e.button)
+  #|     const [x, y] = rel(e)
+  #|     f(x, y, e.button)
   #|   })
   #| }
 
@@ -28,7 +41,14 @@ pub extern "js" fn HtmlCanvasElement::set_onpointermove(
   f : (Double, Double) -> Unit,
 ) -> Unit =
   #| (c, f) => {
-  #|   c.addEventListener('pointermove', (e) => f(e.offsetX, e.offsetY))
+  #|   const rel = (e) => {
+  #|     const r = c.getBoundingClientRect()
+  #|     return [e.clientX - r.left - c.clientLeft, e.clientY - r.top - c.clientTop]
+  #|   }
+  #|   c.addEventListener('pointermove', (e) => {
+  #|     const [x, y] = rel(e)
+  #|     f(x, y)
+  #|   })
   #| }
 
 ///|
@@ -38,11 +58,18 @@ pub extern "js" fn HtmlCanvasElement::set_onpointerup(
   f : (Double, Double) -> Unit,
 ) -> Unit =
   #| (c, f) => {
-  #|   c.addEventListener('pointerup', (e) => f(e.offsetX, e.offsetY))
+  #|   const rel = (e) => {
+  #|     const r = c.getBoundingClientRect()
+  #|     return [e.clientX - r.left - c.clientLeft, e.clientY - r.top - c.clientTop]
+  #|   }
+  #|   c.addEventListener('pointerup', (e) => {
+  #|     const [x, y] = rel(e)
+  #|     f(x, y)
+  #|   })
   #| }
 
 ///|
-/// Wheel over the canvas: `f` receives (offsetX, offsetY, deltaY);
+/// Wheel over the canvas: `f` receives (x, y, deltaY) in canvas CSS pixels;
 /// `preventDefault` stops page scrolling while zooming cards.
 #borrow(self, f)
 pub extern "js" fn HtmlCanvasElement::set_onwheel(
@@ -50,9 +77,14 @@ pub extern "js" fn HtmlCanvasElement::set_onwheel(
   f : (Double, Double, Double) -> Unit,
 ) -> Unit =
   #| (c, f) => {
+  #|   const rel = (e) => {
+  #|     const r = c.getBoundingClientRect()
+  #|     return [e.clientX - r.left - c.clientLeft, e.clientY - r.top - c.clientTop]
+  #|   }
   #|   c.addEventListener('wheel', (e) => {
   #|     e.preventDefault()
-  #|     f(e.offsetX, e.offsetY, e.deltaY)
+  #|     const [x, y] = rel(e)
+  #|     f(x, y, e.deltaY)
   #|   }, { passive: false })
   #| }
 
@@ -70,6 +102,27 @@ pub extern "js" fn Element::set_onpointerdown_log(
   #|   el.addEventListener('pointerdown', (e) => {
   #|     f(e.target.tagName + '#' + (e.target.id ?? '?') + '<-' + e.currentTarget.id)
   #|   })
+  #| }
+
+///|
+/// Canvas-level CAPTURE-phase pointerdown listener reporting the real target
+/// id (or tag name) plus the canvas-relative CSS coordinates. The I6 check
+/// uses it to prove that a trusted click on a card's inner input arrives in
+/// the canvas coordinate space the scheduler expects.
+#borrow(self, f)
+pub extern "js" fn HtmlCanvasElement::set_onpointerdown_capture_probe(
+  self : Self,
+  f : (String, Double, Double) -> Unit,
+) -> Unit =
+  #| (c, f) => {
+  #|   c.addEventListener('pointerdown', (e) => {
+  #|     const r = c.getBoundingClientRect()
+  #|     f(
+  #|       e.target.id ?? e.target.tagName,
+  #|       e.clientX - r.left - c.clientLeft,
+  #|       e.clientY - r.top - c.clientTop,
+  #|     )
+  #|   }, { capture: true })
   #| }
 
 ///|

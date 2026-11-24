@@ -195,10 +195,7 @@ pub fn Stage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
   let y = css.y * dpr
   for id in self.hit_stack {
     guard self.dests.get(id.value) is Some(dest) else { continue }
-    if x >= dest.x &&
-      x <= dest.x + dest.width &&
-      y >= dest.y &&
-      y <= dest.y + dest.height {
+    if dest.contains_point({ x, y, }) {
       return Some(id)
     }
   }

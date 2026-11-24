@@ -41,6 +41,7 @@ pub(all) struct Rect {
 }
 pub fn Rect::approx_eq(Self, Self, eps? : Double) -> Bool
 pub fn Rect::border_box(origin~ : Vec2, size~ : Size) -> Self
+pub fn Rect::contains_point(Self, Vec2) -> Bool
 pub fn Rect::intersects(Self, Self) -> Bool
 pub fn Rect::new(x~ : Double, y~ : Double, width~ : Double, height~ : Double) -> Self
 pub fn Rect::opt_approx_eq(Self?, Self?, eps? : Double) -> Bool

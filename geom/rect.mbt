@@ -77,6 +77,16 @@ pub fn Rect::to_fixed_array(self : Self) -> FixedArray[Double] {
 }
 
 ///|
+/// Whether `p` lies inside `self`, edges inclusive. Shared by both stage
+/// backends' hit testing and by the I6 coordinate check.
+pub fn Rect::contains_point(self : Self, p : Vec2) -> Bool {
+  p.x >= self.x &&
+  p.x <= self.x + self.width &&
+  p.y >= self.y &&
+  p.y <= self.y + self.height
+}
+
+///|
 /// Whether two rectangles overlap with positive area — touching edges and
 /// zero-area rectangles do not count. Used by rubber-band selection.
 pub fn Rect::intersects(self : Self, other : Rect) -> Bool {

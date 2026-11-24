@@ -68,3 +68,14 @@ test "Rect::border_box places size at origin" {
     r.approx_eq(@geom.Rect::new(x=4.0, y=8.0, width=50.0, height=30.0)),
   )
 }
+
+///|
+test "Rect::contains_point is edge-inclusive and excludes just-outside" {
+  let r = @geom.Rect::new(x=10.0, y=20.0, width=50.0, height=30.0)
+  assert_true(r.contains_point({ x: 10.0, y: 20.0, }))
+  assert_true(r.contains_point({ x: 60.0, y: 50.0, }))
+  assert_true(r.contains_point({ x: 35.0, y: 35.0, }))
+  assert_false(r.contains_point({ x: 9.999, y: 35.0, }))
+  assert_false(r.contains_point({ x: 60.001, y: 35.0, }))
+  assert_false(r.contains_point({ x: 35.0, y: 50.001, }))
+}

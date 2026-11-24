@@ -1,8 +1,9 @@
 # moon-stage
 
 Type-safe **HTML-in-Canvas** scene graph for MoonBit — the first MoonBit
-package wrapping the [WICG HTML-in-Canvas API](https://github.com/WICG/html-in-canvas)
-(Chrome origin trial, `chrome://flags/#canvas-draw-element`).
+package wrapping the [WICG HTML-in-Canvas API](https://github.com/WICG/html-in-canvas).
+Chrome 158 exposes it without flags (verified on macOS); older builds need
+`chrome://flags/#canvas-draw-element` or an origin-trial token.
 
 Real DOM stays real: text remains searchable (Ctrl+F), inputs focusable,
 content accessible — while the scene graph decides where and how every
@@ -20,10 +21,11 @@ fallback OverlayStage — the SAME PaintPlan executed as DOM overlay
          (CSS transforms) for browsers without the API
 ```
 
-The scheduler is a pure function `(Scene, Viewport) -> PaintPlan`. Plans are
-plain data, which makes them property-testable without a browser, runnable by
-two backends (canvas snapshots / DOM overlay), and reviewable as a formal API
-via generated `.mbti` interfaces.
+The scheduler is a pure function of its inputs, `(Scene, Viewport) ->
+PaintPlan`, and has no outside-world effects: the only mutation is consuming
+the dirty set. Plans are plain data, which makes them property-testable
+without a browser, runnable by two backends (canvas snapshots / DOM overlay),
+and reviewable as a formal API via generated `.mbti` interfaces.
 
 ## Quick start
 
@@ -126,6 +128,12 @@ the NEXT rendering update per the spec) — `set_props` repaints synchronously
 and forces `requestPaint` because a transform change does not alter the
 element snapshot.
 
+Pointer and wheel bridges deliver coordinates in canvas CSS pixels derived
+from `clientX/clientY` minus the canvas border box. Do **not** switch them to
+`offsetX/offsetY`: once browser hit testing pierces into the drawable
+subtree, the event target is the card's own input, so `offsetX` is measured
+from that element while the event still bubbles to the canvas.
+
 ## Demos (js target, served over http)
 
 | demo | command | shows |
@@ -136,35 +144,43 @@ element snapshot.
 | bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
 
-Enable `chrome://flags/#canvas-draw-element` (or register an origin-trial
-token; trial covers Chrome ≤ 154) and serve over http.
+Chrome 158 runs these without flags (verified on macOS). On older Chrome,
+enable `chrome://flags/#canvas-draw-element` or register an origin-trial
+token (the trial covers Chrome ≤ 154). Serve over http.
 
 ## Verification matrix
 
 | # | invariant | where |
 |---|---|---|
-| I1 | plan == hand derivation; deterministic | pure MoonBit, 27 tests |
+| I1 | plan == hand derivation; deterministic | pure MoonBit, 28 tests |
 | I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
 | I3 | hit stack == reverse paint order | pure MoonBit |
 | I4 | browser `getElementTransform` == derived CSS transform (8/8 cards) | headless Edge |
 | I5 | manual `updateElementGeometry` -> `getBoundingClientRect` match; also on the animated WebGPU path (I5-3D) | headless Edge |
-| I6 | trusted pointer events pierce into the drawable subtree | probe in place — PENDING on Edg 158 |
+| I6 | trusted pointer events pierce into the drawable subtree, and the canvas-relative coords land inside the card (`I6-COORD`) | headless Chrome 158, CDP `Input` — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a
 drag (`kanban/?diff=1`).
 
 Benchmark (real-clock, CDP, headless Edge): 1000 cards = 0.8 ms/frame
-(1000 `drawElementImage` + full replan, fps capped at 60), cold start
-8.7 ms; 5000 cards = 20 ms/frame, cold start 17.4 ms. Artifact size: kanban
-demo 20.5 KB gzipped, no runtime dependencies.
+(1000 `drawElementImage` + full replan), cold start 8.7 ms; 5000 cards =
+20 ms/frame, cold start 17.4 ms. Re-run on Chrome 158 / macOS: 0.88 ms and
+4.8 ms per frame, cold start 9.3 / 24.7 ms. These are submission costs (plan
+plus draw calls inside the input handler); raster/composite happens
+asynchronously and is not included, and `fps_est` is capped at 60 rather than
+measured. Artifact size: kanban demo 20.5 KB gzipped, no runtime
+dependencies.
 
 ## Known boundaries
 
 - `extern "js"` is js-backend-only in the current toolchain; `geom`/`core`
   are backend-agnostic and compile under wasm-gc/native.
-- Edg 158: trusted events stop at the canvas (hit-test piercing pending —
-  I6), and the element-texture path requires a paint record that a
+- Hit testing: Chrome 158 pierces trusted pointer events into the drawable
+  subtree (I6 PASS). Browsers that stop events at the canvas still work
+  through `Stage::hit_test`, but native focus/typing inside a card requires
+  the pierce.
+- WebGPU: the element-texture path requires a paint record that a
   webgpu-context canvas cannot obtain yet (the glass demo degrades to
   geometry-sync-only and reports this precisely).
 - `preserveHitTestOrder` semantics are modeled and emitted, but the local
