@@ -83,6 +83,9 @@ pub struct Scene {
   priv group_override : Map[Int32, @geom.Mat3]
   /// Group transforms captured at construction, for O(1) existence checks.
   priv base_groups : Map[Int32, @geom.Mat3]
+  /// Live hit-test stack model (front-most first), carried across frames so
+  /// `preserve_hit_order` keeps its slot. Reset when the scene is rebuilt.
+  priv mut hit_stack : Array[NodeId]
 }
 
 ///|
@@ -127,6 +130,7 @@ pub fn Scene::new(root~ : SceneNode) -> Scene {
     camera: @geom.Mat3::identity(),
     group_override: Map([]),
     base_groups,
+    hit_stack: [],
   }
 }
 

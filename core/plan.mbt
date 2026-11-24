@@ -41,8 +41,9 @@ pub(all) enum PlanOp {
 
 ///|
 /// The per-frame work plan. `hit_stack` lists element ids front-most first,
-/// mirroring the canvas hit-test stack semantics where later
-/// `updateElementGeometry` placement sits on top.
+/// following the canvas hit-test stack semantics: auto geometry pushes an
+/// element to the top, `preserveHitTestOrder` keeps an existing slot, and
+/// `clearElementGeometry` removes it (`hit_stack_next` is the pure model).
 #derive(Debug)
 pub(all) struct PaintPlan {
   ops : Array[PlanOp]

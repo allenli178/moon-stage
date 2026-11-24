@@ -245,13 +245,41 @@ dependencies.
 - WebGPU: the element-texture path requires a paint record that a
   webgpu-context canvas cannot obtain yet (the glass demo degrades to
   geometry-sync-only and reports this precisely).
-- `preserveHitTestOrder` semantics are modeled and emitted, but the local
-  hit model assumes frame-fresh ordering.
+- `preserveHitTestOrder` is modeled by `hit_stack_next` (pure, tested):
+  auto geometry pushes, `preserveHitTestOrder` keeps an existing slot, and
+  `clearElementGeometry` removes. The DOM-overlay runner hit-tests in visual
+  paint order because the flag has no meaning there.
+- The local stack is reset by `set_scene`. With a stable element set it
+  mirrors the browser; if a caller keeps browser geometry across a rebuild,
+  it should clear/re-bind those elements.
 - Rotated nodes are painted through the context transform; the snapshot is
   not re-rastered at the rotated resolution, so extreme scales soften.
 - Named groups can be transformed, but there is no per-group clip or opacity
   yet: clips are per element and only affect hit testing (`canvasClip` never
   clips rendering). Viewport clipping relies on the canvas bitmap bounds.
+
+## API stability
+
+0.1 freezes the surface the demos and the acceptance suite exercise:
+
+| frozen | notes |
+|---|---|
+| `SceneNode` | `Html(id, props)` and `Group(id?, transform, children)` |
+| `HtmlProps` | `size`, `transform`, `z`, `clip`, `preserve_hit_order` |
+| `PaintPlan` | `DrawElement`, `DrawElementTransformed`, `UpdateGeometry`, `ClearGeometry`, preserve-aware `hit_stack` |
+| `Scene` | camera, `replace_props(_many)`, `replace_group`, hit-stack model |
+| runners | `Stage`, `OverlayStage`, `Mounted` expose the same scene API |
+| hit testing | front-most first, quad-aware for rotation, preserve-aware on canvas |
+
+Deferred to 0.2+ (additive unless noted):
+
+- per-group clip/opacity — needs a render clip op and touches both runners;
+- viewport culling and batched FFI calls — internal performance work;
+- OffscreenCanvas/worker snapshots;
+- keyboard focus model and multi-pointer gestures.
+
+A final showcase demo is intentionally postponed until this list settles, so
+it can be built against a stable API instead of driving changes to it.
 
 ## License
 

@@ -348,3 +348,104 @@ test "group_named can be moved later; structural groups cannot" {
   }
   assert_false(scene.replace_group({ value: 99, }, @geom.Mat3::identity()))
 }
+
+///|
+test "preserve_hit_order keeps its stack slot below a later normal node" {
+  let builder = @core.SceneBuilder::new()
+  let pinned = builder.html(
+    @core.HtmlProps::make(
+      size={ width: 10.0, height: 10.0, },
+      preserve_hit_order=true,
+    ),
+  )
+  let normal = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), [pinned, normal]),
+  )
+  let viewport : @core.Viewport = {
+    size: { width: 100.0, height: 100.0, },
+    dpr: 1.0,
+  }
+  let first = scene.plan_paint(viewport)
+  assert_eq(first.hit_stack[0].value, 1)
+  assert_eq(first.hit_stack[1].value, 0)
+  // A clean frame redraws both; the pinned node must not climb over `normal`.
+  let second = scene.plan_paint(viewport)
+  assert_eq(second.hit_stack[0].value, 1)
+  assert_eq(second.hit_stack[1].value, 0)
+}
+
+///|
+test "normal nodes follow paint order in the hit stack" {
+  let builder = @core.SceneBuilder::new()
+  let a = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let b = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), [a, b]),
+  )
+  let plan = scene.plan_paint({
+    size: { width: 100.0, height: 100.0, },
+    dpr: 1.0,
+  })
+  assert_eq(plan.hit_stack[0].value, 1)
+  assert_eq(plan.hit_stack[1].value, 0)
+}
+
+///|
+test "hit_stack_next models preserve, re-push and clear" {
+  let a : @core.NodeId = { value: 0, }
+  let b : @core.NodeId = { value: 1, }
+  let dest = @geom.Rect::new(x=0.0, y=0.0, width=10.0, height=10.0)
+  let draw_preserved = @core.DrawElement(
+    id=a,
+    dest~,
+    src=None,
+    preserve_geometry=true,
+  )
+  let draw_b_preserved = @core.DrawElement(
+    id=b,
+    dest~,
+    src=None,
+    preserve_geometry=true,
+  )
+  // A preserved draw alone never enters the stack (no geometry update).
+  let cold = @core.hit_stack_next([], [draw_preserved])
+  assert_eq(cold.length(), 0)
+  // Preserve=true keeps the existing slot; preserve=false re-pushes to top.
+  let prev : Array[@core.NodeId] = [b, a]
+  let kept = @core.hit_stack_next(prev, [
+    @core.UpdateGeometry(
+      id=a,
+      transform=None,
+      clip=None,
+      preserve_hit_order=true,
+    ),
+    draw_preserved,
+    draw_b_preserved,
+  ])
+  assert_eq(kept[0].value, 1)
+  let pushed = @core.hit_stack_next(prev, [
+    @core.UpdateGeometry(
+      id=a,
+      transform=None,
+      clip=None,
+      preserve_hit_order=false,
+    ),
+    draw_preserved,
+    draw_b_preserved,
+  ])
+  assert_eq(pushed[0].value, 0)
+  // Clearing b drops it from the model.
+  let cleared = @core.hit_stack_next(prev, [
+    @core.ClearGeometry(id=b),
+    draw_preserved,
+  ])
+  assert_eq(cleared.length(), 1)
+  assert_eq(cleared[0].value, 0)
+}

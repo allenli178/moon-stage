@@ -37,6 +37,8 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
   两种后端都通过可信指针拖拽验收。
 - I10 相机：平移 (40,25)、光标处 1.1x 缩放，dest 跟随且光标下命中不变。
 - I11 命名组：整列移动 40px，列内卡片同步、另一列不动。
+- preserveHitTestOrder 命中栈由纯函数 `hit_stack_next` 建模（保留槽位 /
+  重新压栈 / 清除），canvas 与 overlay 各自按自身语义命中。
 - `e2e/accept.mjs` 一条命令跑完全部验收（无 API 时跳过 canvas 项、仍跑
   overlay），CI 在每次 push/PR 执行 `moon check --deny-warn` + 测试 + 构建
   + 浏览器验收。
@@ -66,6 +68,8 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 
 ## Roadmap
 
+- 0.2+：组级裁剪/透明度（需新增 clip op）、视口剔除与 FFI 批处理、
+  键盘焦点与多指手势；API 冻结前不做最终展示 demo。
 - 其余浏览器实现缺口探测随 Chromium 补齐自动转 PASS（I6 已转 PASS）
 - OffscreenCanvas/worker 快照路径（`captureElementImage` transfer）
 - wasm-gc 调度核心（host-import FFI）与 WebGPU 绑定包

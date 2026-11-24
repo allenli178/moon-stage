@@ -194,7 +194,9 @@ fn OverlayStage::repaint(self : Self) -> Unit {
   }
   self.dests = dests
   self.transforms = transforms
-  self.hit_stack = plan.hit_stack
+  // Overlay z-index follows paint order, and `preserve_hit_order` is a canvas
+  // hint with no effect here: hit-test in what is visually on top.
+  self.hit_stack = plan.draw_order().rev()
   match self.overlay_rect {
     Some(r) => {
       self.ctx.set_stroke_style("#4a90d9")

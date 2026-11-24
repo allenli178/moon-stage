@@ -38,6 +38,94 @@ fn z_sorted(
 }
 
 ///|
+/// Position of `id` in a back-to-front stack, or -1 when absent.
+fn stack_index(stack : Array[NodeId], id : NodeId) -> Int32 {
+  let mut i = 0
+  for existing in stack {
+    if existing == id {
+      return i
+    }
+    i += 1
+  }
+  -1
+}
+
+///|
+fn stack_without(stack : Array[NodeId], id : NodeId) -> Array[NodeId] {
+  let out : Array[NodeId] = []
+  for existing in stack {
+    if !(existing == id) {
+      out.push(existing)
+    }
+  }
+  out
+}
+
+///|
+/// Moves `id` to the top (end) of a back-to-front stack.
+fn stack_push_top(stack : Array[NodeId], id : NodeId) -> Array[NodeId] {
+  let out = stack_without(stack, id)
+  out.push(id)
+  out
+}
+
+///|
+/// Model of the canvas hit-test stack after executing `ops`, given the
+/// previous stack (front-most first).
+///
+/// Rules from the WICG explainer:
+/// - `drawElementImage` without `preserveElementGeometry` runs
+///   `updateElementGeometry`, placing the element on top of the stack;
+/// - `drawElementImage` with `preserveElementGeometry` leaves the stack alone;
+/// - `updateElementGeometry(preserveHitTestOrder: true)` places the element on
+///   top only when it is not already present (otherwise it keeps its slot);
+/// - `updateElementGeometry(preserveHitTestOrder: false)` places it on top;
+/// - `clearElementGeometry` removes it.
+///
+/// Elements that are no longer drawn this frame are dropped, so the local
+/// model never accumulates dead ids. The result is front-most first, matching
+/// `PaintPlan.hit_stack` and `Stage::hit_test`.
+pub fn hit_stack_next(
+  prev : Array[NodeId],
+  ops : Array[PlanOp],
+) -> Array[NodeId] {
+  let mut stack : Array[NodeId] = prev.rev()
+  let drawn : Array[NodeId] = []
+  for op in ops {
+    match op {
+      DrawElement(id~, preserve_geometry~, ..) => {
+        drawn.push(id)
+        if !preserve_geometry {
+          stack = stack_push_top(stack, id)
+        }
+      }
+      DrawElementTransformed(id~, preserve_geometry~, ..) => {
+        drawn.push(id)
+        if !preserve_geometry {
+          stack = stack_push_top(stack, id)
+        }
+      }
+      UpdateGeometry(id~, preserve_hit_order~, ..) =>
+        if preserve_hit_order {
+          if stack_index(stack, id) < 0 {
+            stack.push(id)
+          }
+        } else {
+          stack = stack_push_top(stack, id)
+        }
+      ClearGeometry(id~) => stack = stack_without(stack, id)
+    }
+  }
+  let filtered : Array[NodeId] = []
+  for id in stack {
+    if stack_index(drawn, id) >= 0 {
+      filtered.push(id)
+    }
+  }
+  filtered.rev()
+}
+
+///|
 /// Immutable per-frame inputs shared by the recursion.
 priv struct FlattenCtx {
   dpr : Double
@@ -66,7 +154,6 @@ fn flatten(
   acc : @geom.Mat3,
   ctx : FlattenCtx,
   ops : Array[PlanOp],
-  draw_order : Array[NodeId],
 ) -> Unit {
   match node {
     Html(id~, props~) => {
@@ -111,7 +198,6 @@ fn flatten(
           ),
         )
       }
-      draw_order.push(id)
     }
     Group(id~, m~, children~) => {
       let m = match id {
@@ -124,7 +210,7 @@ fn flatten(
       }
       let child_acc = acc.mul(m)
       for child in z_sorted(children, ctx.overrides) {
-        flatten(child, child_acc, ctx, ops, draw_order)
+        flatten(child, child_acc, ctx, ops)
       }
     }
   }
@@ -140,7 +226,6 @@ fn flatten(
 /// order, so the last drawn (front-most in z) is hit-tested first.
 pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
   let ops : Array[PlanOp] = []
-  let draw_order : Array[NodeId] = []
   let ctx : FlattenCtx = {
     dpr: viewport.dpr,
     all_dirty: self.all_dirty,
@@ -149,8 +234,10 @@ pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
     group_overrides: self.group_override,
   }
   // The camera prefixes the whole scene: scene space -> canvas CSS space.
-  flatten(self.root, self.camera, ctx, ops, draw_order)
+  flatten(self.root, self.camera, ctx, ops)
+  let hit_stack = hit_stack_next(self.hit_stack, ops)
+  self.hit_stack = hit_stack
   self.all_dirty = false
   self.node_dirty = Map([])
-  { ops, hit_stack: draw_order.rev(), }
+  { ops, hit_stack, }
 }
