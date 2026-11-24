@@ -70,6 +70,14 @@ pub fn HtmlProps::with_transform(
 pub(all) enum SceneNode {
   Html(id~ : NodeId, props~ : HtmlProps)
   Group(id~ : NodeId?, m~ : @geom.Mat3, children~ : Array[SceneNode])
+  /// Rectangular clip group. `rect` lives in this node's local space and is
+  /// inherited by the subtree; nested clips intersect.
+  Clip(
+    id~ : NodeId?,
+    m~ : @geom.Mat3,
+    rect~ : @geom.Rect,
+    children~ : Array[SceneNode],
+  )
 }
 
 ///|
@@ -78,6 +86,7 @@ pub fn SceneNode::id(self : Self) -> NodeId? {
   match self {
     Html(id~, ..) => Some(id)
     Group(id~, ..) => id
+    Clip(id~, ..) => id
   }
 }
 
@@ -86,7 +95,7 @@ pub fn SceneNode::id(self : Self) -> NodeId? {
 pub fn SceneNode::count_html(self : Self) -> Int32 {
   match self {
     Html(..) => 1
-    Group(children~, ..) => {
+    Group(children~, ..) | Clip(children~, ..) => {
       let mut n = 0
       for child in children {
         n += child.count_html()

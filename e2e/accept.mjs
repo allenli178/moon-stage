@@ -192,6 +192,14 @@ const canvasChecks = [
         },
       ],
       [
+        'clip group: paint + hit + native geometry (I12)',
+        async () => {
+          await navigate(`${BASE}/cmd/camera/index.html?clip=1`, 900)
+          await waitFor(['CLIP PASS', 'SELFTEST DONE'])
+          return 'pixels clipped, hit filtered, canvasClip applied'
+        },
+      ],
+      [
         'named group transform (I11)',
         async () => {
           await navigate(`${BASE}/cmd/camera/index.html?group=1`, 900)
@@ -235,6 +243,16 @@ await check('fallback auto backend', async () => {
   const text = await pageText()
   const backend = /backend=(\w+)/.exec(text)?.[1] ?? '?'
   return `mount_any picked ${backend}`
+})
+
+await check('overlay clip-path (I13)', async () => {
+  await navigate(`${BASE}/cmd/fallback/index.html?backend=overlay&clip=1`, 900)
+  const text = await waitFor(['CLIP PASS', 'backend=overlay'])
+  const path = /clip_path=([^|\n]+)/.exec(text)?.[1]?.trim() ?? ''
+  if (!path.includes('polygon')) {
+    throw new Error(`overlay clip-path missing: "${path}"`)
+  }
+  return 'clip-path polygon + hit filtering'
 })
 
 await check('fallback forced overlay + trusted drag', async () => {

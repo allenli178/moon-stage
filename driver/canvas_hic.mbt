@@ -288,3 +288,53 @@ pub extern "js" fn canvas_alpha_at(
   #|   const ctx = c.getContext('2d')
   #|   return ctx ? ctx.getImageData(x, y, 1, 1).data[3] : -1
   #| }
+
+///|
+/// State-stack helpers for clip groups: `save` + `rect` + `clip` + `restore`
+/// bracket a clipped subtree. The clip path is built under the clip matrix,
+/// then the transform is reset so element draws stay in absolute grid space.
+#borrow(self)
+pub extern "js" fn CanvasRenderingContext2D::save(self : Self) -> Unit =
+  #| (ctx) => ctx.save()
+
+///|
+#borrow(self)
+pub extern "js" fn CanvasRenderingContext2D::restore(self : Self) -> Unit =
+  #| (ctx) => ctx.restore()
+
+///|
+#borrow(self)
+pub extern "js" fn CanvasRenderingContext2D::begin_path(self : Self) -> Unit =
+  #| (ctx) => ctx.beginPath()
+
+///|
+#borrow(self)
+pub extern "js" fn CanvasRenderingContext2D::rect(
+  self : Self,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+) -> Unit =
+  #| (ctx, x, y, w, h) => ctx.rect(x, y, w, h)
+
+///|
+#borrow(self)
+pub extern "js" fn CanvasRenderingContext2D::clip(self : Self) -> Unit =
+  #| (ctx) => ctx.clip()
+
+///|
+/// Id (or tag name) of the topmost element at a canvas-relative CSS point.
+/// The clip acceptance check uses it to prove native hit testing follows
+/// `canvasClip`, not just the painted pixels.
+#borrow(c)
+pub extern "js" fn HtmlCanvasElement::element_id_at(
+  c : HtmlCanvasElement,
+  x : Double,
+  y : Double,
+) -> String =
+  #| (c, x, y) => {
+  #|   const r = c.getBoundingClientRect()
+  #|   const el = document.elementFromPoint(r.left + x, r.top + y)
+  #|   return el ? (el.id || el.tagName) : ''
+  #| }

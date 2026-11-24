@@ -27,9 +27,12 @@ pub struct Stage {
   priv mut scene : @core.Scene
   priv mut viewport : @core.Viewport
   /// Device-pixel dest rects of the last executed plan, keyed by NodeId
-  /// value — the local_pt hit-test model.
+  /// value — the local hit-test model.
   priv mut dests : Map[Int32, @geom.Rect]
-  /// Full transform + local_pt size of rotated/skewed nodes from the last plan
+  /// Clip stack (CSS space) in effect for each drawn element, captured from
+  /// the plan's PushClip/PopClip ops: inherited clips filter hit testing.
+  priv mut clips : Map[Int32, Array[(@geom.Mat3, @geom.Rect)]]
+  /// Full transform + local size of rotated/skewed nodes from the last plan
   /// (CSS space). Hit testing inverse-maps the point into element space, so a
   /// rotated card is hit as the quad that was actually painted.
   priv mut transforms : Map[Int32, (@geom.Mat3, @geom.Size)]
@@ -72,6 +75,7 @@ pub fn Stage::mount(canvas : @driver.HtmlCanvasElement) -> Stage raise {
     ),
     viewport: { size: { width: box[0], height: box[1], }, dpr: 1.0, },
     dests,
+    clips: Map([]),
     transforms: Map([]),
     hit_stack: [],
     overlay_rect: None,
@@ -169,6 +173,10 @@ fn Stage::repaint(self : Self) -> Unit {
   self.ctx.reset()
   let dests : Map[Int32, @geom.Rect] = Map([])
   let transforms : Map[Int32, (@geom.Mat3, @geom.Size)] = Map([])
+  let clips : Map[Int32, Array[(@geom.Mat3, @geom.Rect)]] = Map([])
+  let elem_mats : Map[Int32, @geom.Mat3] = Map([])
+  let clip_stack : Map[Int32, (@geom.Mat3, @geom.Rect)] = Map([])
+  let mut clip_depth = 0
   let dpr = self.viewport.dpr
   for op in plan.ops {
     match op {
@@ -183,6 +191,24 @@ fn Stage::repaint(self : Self) -> Unit {
           preserve_geometry,
         )
         dests[id.value] = dest
+        match self.scene.props(id) {
+          Some(props) =>
+            if props.size.width > 0.0 && props.size.height > 0.0 {
+              elem_mats[id.value] = @geom.Mat3::translate(
+                dest.x / dpr,
+                dest.y / dpr,
+              ).mul(
+                @geom.Mat3::scale(
+                  dest.width / (props.size.width * dpr),
+                  dest.height / (props.size.height * dpr),
+                ),
+              )
+            }
+          None => ()
+        }
+        if clip_depth > 0 {
+          clips[id.value] = clip_snapshot(clip_stack, clip_depth)
+        }
       }
       @core.DrawElementTransformed(id~, m~, size~, preserve_geometry~) => {
         guard self.elements.get(id.value) is Some(el) else { continue }
@@ -212,6 +238,33 @@ fn Stage::repaint(self : Self) -> Unit {
           .transform_aabb(m)
           .scaled_by(dpr)
         transforms[id.value] = (m, size)
+        elem_mats[id.value] = m
+        if clip_depth > 0 {
+          clips[id.value] = clip_snapshot(clip_stack, clip_depth)
+        }
+      }
+      @core.PushClip(m~, rect~) => {
+        self.ctx.save()
+        self.ctx.set_transform(
+          m.a * dpr,
+          m.b * dpr,
+          m.c * dpr,
+          m.d * dpr,
+          m.e * dpr,
+          m.f * dpr,
+        )
+        self.ctx.begin_path()
+        self.ctx.rect(rect.x, rect.y, rect.width, rect.height)
+        self.ctx.clip()
+        self.ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        clip_depth += 1
+        clip_stack[clip_depth] = (m, rect)
+      }
+      @core.PopClip => {
+        self.ctx.restore()
+        if clip_depth > 0 {
+          clip_depth -= 1
+        }
       }
       @core.UpdateGeometry(id~, transform~, clip~, preserve_hit_order~) => {
         guard self.elements.get(id.value) is Some(el) else { continue }
@@ -231,8 +284,27 @@ fn Stage::repaint(self : Self) -> Unit {
       }
     }
   }
+  // Clipped elements need their canvasClip updated too: ctx.clip() only
+  // affects pixels, while native hit testing/a11y read canvasTransform +
+  // canvasClip. preserveHitTestOrder=true keeps the stack slot untouched.
+  for id_value, clip_list in clips {
+    guard self.elements.get(id_value) is Some(el) else { continue }
+    guard elem_mats.get(id_value) is Some(m_elem) else { continue }
+    let poly = @geom.clip_polygon_in_space(clip_list, m_elem)
+    let bounds = match @geom.polygon_bounds(poly) {
+      Some(r) => r
+      None => @geom.Rect::new(x=0.0, y=0.0, width=0.0, height=0.0)
+    }
+    self.canvas.update_element_geometry(
+      el,
+      FixedArray::make(0, 0.0),
+      bounds.to_fixed_array(),
+      true,
+    )
+  }
   self.dests = dests
   self.transforms = transforms
+  self.clips = clips
   self.hit_stack = plan.hit_stack
   match self.overlay_rect {
     Some(r) => {
@@ -361,6 +433,9 @@ pub fn Stage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
   let x = css.x * dpr
   let y = css.y * dpr
   for id in self.hit_stack {
+    if !self.clips_allow(id.value, css) {
+      continue
+    }
     match self.transforms.get(id.value) {
       Some((m, size)) =>
         // Rotated/skewed: test the quad, not its AABB.
@@ -384,6 +459,43 @@ pub fn Stage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
     }
   }
   None
+}
+
+///|
+/// Snapshot of the active clip stack (depth entries) for one element.
+fn clip_snapshot(
+  stack : Map[Int32, (@geom.Mat3, @geom.Rect)],
+  depth : Int32,
+) -> Array[(@geom.Mat3, @geom.Rect)] {
+  let out : Array[(@geom.Mat3, @geom.Rect)] = []
+  let mut i = 1
+  while i <= depth {
+    match stack.get(i) {
+      Some(clip) => out.push(clip)
+      None => ()
+    }
+    i += 1
+  }
+  out
+}
+
+///|
+/// Whether `css` survives every inherited clip (inverse-mapped into each
+/// clip's local rect).
+fn Stage::clips_allow(self : Self, id_value : Int32, css : @geom.Vec2) -> Bool {
+  match self.clips.get(id_value) {
+    None => true
+    Some(list) => {
+      for clip in list {
+        let (m, rect) = clip
+        match m.inverse() {
+          Some(inv) => if !rect.contains_point(inv.apply(css)) { return false }
+          None => return false
+        }
+      }
+      true
+    }
+  }
 }
 
 ///|

@@ -37,6 +37,11 @@ pub(all) enum PlanOp {
   )
   /// Clears all canvas geometry state for the element.
   ClearGeometry(id~ : NodeId)
+  /// Pushes a rendering clip for the ops that follow: `m` maps the clip's
+  /// local space to canvas CSS pixels and `rect` is in that local space.
+  PushClip(m~ : @geom.Mat3, rect~ : @geom.Rect)
+  /// Pops the most recent clip (balanced with `PushClip`).
+  PopClip
 }
 
 ///|
@@ -83,6 +88,9 @@ pub fn PlanOp::approx_eq(
       @geom.Mat3::opt_approx_eq(transform, t2, eps~) &&
       @geom.Rect::opt_approx_eq(clip, clip2, eps~)
     (ClearGeometry(id~), ClearGeometry(id=id2)) => id == id2
+    (PushClip(m~, rect~), PushClip(m=m2, rect=r2)) =>
+      m.approx_eq(m2, eps~) && rect.approx_eq(r2, eps~)
+    (PopClip, PopClip) => true
     (_, _) => false
   }
 }

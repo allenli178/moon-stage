@@ -100,3 +100,85 @@ test "Mat3::around_point keeps the anchor fixed under scaling" {
   assert_true(m.apply({ x: 5.0, y: 5.0, }).approx_eq(p))
   assert_true(m.apply({ x: 6.0, y: 5.0, }).approx_eq({ x: 7.0, y: 5.0, }))
 }
+
+///|
+test "polygon_area and Rect::to_quad agree for an axis-aligned rect" {
+  let quad = @geom.Rect::new(x=0.0, y=0.0, width=10.0, height=5.0).to_quad(
+    @geom.Mat3::identity(),
+  )
+  assert_eq(quad.length(), 4)
+  assert_true((@geom.polygon_area(quad) - 50.0).abs() <= 1.0e-9)
+}
+
+///|
+test "clip_polygon_by_quad intersects overlapping rects" {
+  let subject = @geom.Rect::new(x=0.0, y=0.0, width=10.0, height=10.0).to_quad(
+    @geom.Mat3::identity(),
+  )
+  let clip = @geom.Rect::new(x=5.0, y=0.0, width=10.0, height=10.0).to_quad(
+    @geom.Mat3::identity(),
+  )
+  let out = @geom.clip_polygon_by_quad(subject, clip)
+  assert_true((@geom.polygon_area(out) - 50.0).abs() <= 1.0e-9)
+  for p in out {
+    assert_true(p.x >= 5.0 - 1.0e-9 && p.x <= 10.0 + 1.0e-9)
+  }
+}
+
+///|
+test "clip_polygon_by_quad handles rotated and disjoint quads" {
+  let subject = @geom.Rect::new(x=0.0, y=0.0, width=10.0, height=10.0).to_quad(
+    @geom.Mat3::identity(),
+  )
+  // 45-degree rotated square around the centre: area stays 100, corners move.
+  let rotated = @geom.Rect::new(x=-5.0, y=-5.0, width=10.0, height=10.0).to_quad(
+    @geom.Mat3::translate(5.0, 5.0).mul(@geom.Mat3::rotate(0.7853981633974483)),
+  )
+  let out = @geom.clip_polygon_by_quad(subject, rotated)
+  assert_true(@geom.polygon_area(out) > 50.0)
+  assert_true(@geom.polygon_area(out) <= 100.0 + 1.0e-6)
+  let far = @geom.Rect::new(x=100.0, y=100.0, width=10.0, height=10.0).to_quad(
+    @geom.Mat3::identity(),
+  )
+  assert_eq(@geom.clip_polygon_by_quad(subject, far).length(), 0)
+}
+
+///|
+test "clip_polygon_in_space maps a clip into element space" {
+  let clips : Array[(@geom.Mat3, @geom.Rect)] = [
+    (
+      @geom.Mat3::translate(40.0, 40.0),
+      @geom.Rect::new(x=0.0, y=0.0, width=120.0, height=80.0),
+    ),
+  ]
+  let m_elem = @geom.Mat3::translate(40.0, 40.0)
+  let poly = @geom.clip_polygon_in_space(clips, m_elem)
+  guard @geom.polygon_bounds(poly) is Some(bounds) else {
+    fail("clip polygon has bounds")
+  }
+  assert_true(
+    bounds.approx_eq(@geom.Rect::new(x=0.0, y=0.0, width=120.0, height=80.0)),
+  )
+  assert_eq(@geom.clip_polygon_in_space([], m_elem).length(), 0)
+}
+
+///|
+test "clip_polygon_in_space intersects nested clips" {
+  let clips : Array[(@geom.Mat3, @geom.Rect)] = [
+    (
+      @geom.Mat3::translate(10.0, 10.0),
+      @geom.Rect::new(x=0.0, y=0.0, width=100.0, height=100.0),
+    ),
+    (
+      @geom.Mat3::translate(50.0, 10.0),
+      @geom.Rect::new(x=0.0, y=0.0, width=100.0, height=100.0),
+    ),
+  ]
+  let poly = @geom.clip_polygon_in_space(clips, @geom.Mat3::identity())
+  guard @geom.polygon_bounds(poly) is Some(bounds) else {
+    fail("nested clip has bounds")
+  }
+  assert_true(
+    bounds.approx_eq(@geom.Rect::new(x=50.0, y=10.0, width=60.0, height=100.0)),
+  )
+}

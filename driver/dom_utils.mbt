@@ -146,3 +146,13 @@ pub extern "js" fn Element::track_pointer(
   #|     on_up(x, y)
   #|   })
   #| }
+
+///|
+/// Computed style value for a property (`""` when absent) — acceptance checks
+/// use it to confirm the overlay applied a `clip-path`.
+#borrow(self, prop)
+pub extern "js" fn Element::computed_style(
+  self : Self,
+  prop : String,
+) -> String =
+  #| (el, prop) => getComputedStyle(el).getPropertyValue(prop) ?? ''

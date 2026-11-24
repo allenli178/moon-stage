@@ -449,3 +449,64 @@ test "hit_stack_next models preserve, re-push and clear" {
   assert_eq(cleared.length(), 1)
   assert_eq(cleared[0].value, 0)
 }
+
+///|
+test "clip group emits balanced push/pop with the composed matrix" {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let clip = @core.SceneBuilder::clip(
+    @geom.Mat3::translate(10.0, 20.0),
+    @geom.Rect::new(x=0.0, y=0.0, width=50.0, height=40.0),
+    [card],
+  )
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::translate(5.0, 5.0), [clip]),
+  )
+  let plan = scene.plan_paint({
+    size: { width: 400.0, height: 300.0, },
+    dpr: 1.0,
+  })
+  assert_eq(plan.ops.length(), 3)
+  match plan.ops[0] {
+    @core.PushClip(m~, rect~) => {
+      assert_true(m.approx_eq(@geom.Mat3::translate(15.0, 25.0)))
+      assert_true(
+        rect.approx_eq(@geom.Rect::new(x=0.0, y=0.0, width=50.0, height=40.0)),
+      )
+    }
+    _ => fail("expected PushClip")
+  }
+  assert_true(plan.ops[1] is @core.DrawElement(..))
+  assert_true(plan.ops[2] is @core.PopClip)
+  assert_eq(plan.hit_stack.length(), 1)
+}
+
+///|
+test "nested clip groups nest push/pop" {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let inner = @core.SceneBuilder::clip(
+    @geom.Mat3::translate(5.0, 5.0),
+    @geom.Rect::new(x=0.0, y=0.0, width=20.0, height=20.0),
+    [card],
+  )
+  let outer = @core.SceneBuilder::clip(
+    @geom.Mat3::translate(10.0, 10.0),
+    @geom.Rect::new(x=0.0, y=0.0, width=50.0, height=50.0),
+    [inner],
+  )
+  let plan = @core.Scene::new(root=outer).plan_paint({
+    size: { width: 400.0, height: 300.0, },
+    dpr: 1.0,
+  })
+  assert_eq(plan.ops.length(), 5)
+  assert_true(plan.ops[0] is @core.PushClip(..))
+  assert_true(plan.ops[1] is @core.PushClip(..))
+  assert_true(plan.ops[2] is @core.DrawElement(..))
+  assert_true(plan.ops[3] is @core.PopClip)
+  assert_true(plan.ops[4] is @core.PopClip)
+}

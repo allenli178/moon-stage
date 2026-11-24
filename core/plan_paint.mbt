@@ -7,7 +7,7 @@ fn node_z(node : SceneNode, overrides : Map[Int32, HtmlProps]) -> Double {
         Some(overridden) => overridden.z
         None => props.z
       }
-    Group(..) => 0.0
+    Group(..) | Clip(..) => 0.0
   }
 }
 
@@ -114,6 +114,7 @@ pub fn hit_stack_next(
           stack = stack_push_top(stack, id)
         }
       ClearGeometry(id~) => stack = stack_without(stack, id)
+      PushClip(..) | PopClip => ()
     }
   }
   let filtered : Array[NodeId] = []
@@ -212,6 +213,22 @@ fn flatten(
       for child in z_sorted(children, ctx.overrides) {
         flatten(child, child_acc, ctx, ops)
       }
+    }
+    Clip(id~, m~, rect~, children~) => {
+      let m = match id {
+        Some(gid) =>
+          match ctx.group_overrides.get(gid.value) {
+            Some(overridden) => overridden
+            None => m
+          }
+        None => m
+      }
+      let child_acc = acc.mul(m)
+      ops.push(PushClip(m=child_acc, rect~))
+      for child in z_sorted(children, ctx.overrides) {
+        flatten(child, child_acc, ctx, ops)
+      }
+      ops.push(PopClip)
     }
   }
 }

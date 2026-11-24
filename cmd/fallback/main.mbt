@@ -16,6 +16,8 @@ priv struct Demo {
   /// Event host: the canvas for the canvas backend, the overlay div for the
   /// fallback backend (both are stacked, so the coordinate space matches).
   host : @driver.Element
+  /// First card, used by the clip check.
+  card0 : @driver.Element
   mut drag : @core.NodeId?
   mut grab : @geom.Vec2
   mut origin_x : Double
@@ -159,6 +161,7 @@ fn main {
     return
   }
   let force_overlay = @driver.js_string_param("backend") == "overlay"
+  let clip_mode = @driver.js_int_param("clip") == 1
   let mounted = mount_demo(canvas, overlay, force_overlay) catch {
     err => {
       @driver.console_log("fallback: \{mount_error(err)}")
@@ -178,6 +181,7 @@ fn main {
 
   let builder = @core.SceneBuilder::new()
   let nodes : Array[@core.SceneNode] = []
+  let mut card0_el : @driver.Element? = None
   for
     def in [
       ("#card0", 40.0, 40.0),
@@ -194,7 +198,25 @@ fn main {
     )
     guard node.id() is Some(id) else { continue }
     mounted.bind(id~, element=el)
-    nodes.push(node)
+    if def.0 == "#card0" {
+      card0_el = Some(el)
+    }
+    if clip_mode && def.0 == "#card0" {
+      // ?clip=1: clip the first card to a 120x80 rect in scene space.
+      nodes.push(
+        @core.SceneBuilder::clip(
+          @geom.Mat3::identity(),
+          @geom.Rect::new(x=0.0, y=0.0, width=120.0, height=80.0),
+          [node],
+        ),
+      )
+    } else {
+      nodes.push(node)
+    }
+  }
+  guard card0_el is Some(first_card) else {
+    @driver.console_log("fallback: missing #card0")
+    return
   }
   mounted.set_scene(
     root=@core.SceneBuilder::group(@geom.Mat3::identity(), nodes),
@@ -207,6 +229,7 @@ fn main {
     } else {
       canvas.as_element()
     },
+    card0: first_card,
     drag: None,
     grab: { x: 0.0, y: 0.0, },
     origin_x: 0.0,
@@ -228,5 +251,28 @@ fn main {
   @driver.console_log("fallback: READY backend=\{backend}")
   if @driver.js_int_param("selftest") == 1 {
     run_selftest(demo)
+  } else if clip_mode {
+    run_clip_selftest(demo)
   }
+}
+
+///|
+/// `?clip=1`: card0 is clipped to (0,0,120,80). The overlay must carry a
+/// `clip-path` polygon and hit testing must reject the clipped part.
+fn run_clip_selftest(demo : Demo) -> Unit {
+  @driver.set_timeout(300, () => {
+    let id : @core.NodeId = { value: 0, }
+    let inside = demo.mounted.hit_test({ x: 60.0, y: 60.0, }) is Some(hit) &&
+      hit == id
+    let outside = demo.mounted.hit_test({ x: 200.0, y: 50.0, }) is Some(hit) &&
+      hit == id
+    let style = demo.card0.computed_style("clip-path")
+    let overlay = demo.mounted.backend() == "overlay"
+    let styled = if overlay { style.contains("polygon") } else { true }
+    let ok = inside && !outside && styled
+    @driver.console_log(
+      "\{if ok { "CLIP PASS" } else { "CLIP FAIL" }}: backend=\{demo.mounted.backend()} hit_inside=\{inside} hit_outside=\{outside} clip_path=\{style}",
+    )
+    @driver.console_log("SELFTEST DONE")
+  })
 }

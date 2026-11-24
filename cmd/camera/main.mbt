@@ -198,6 +198,44 @@ fn run_group_selftest(board : Board) -> Unit {
 }
 
 ///|
+/// `?clip=1`: the left column is clipped to scene-space (0,0,160,200).
+/// Checks that the clipped part is neither painted nor hit-testable.
+fn run_clip_selftest(board : Board) -> Unit {
+  let log = @driver.console_log
+  @driver.set_timeout(300, () => {
+    let id : @core.NodeId = { value: 0, }
+    let inside = board.stage.hit_test({ x: 150.0, y: 50.0, }) is Some(hit) &&
+      hit == id
+    let outside = board.stage.hit_test({ x: 220.0, y: 50.0, }) is Some(hit) &&
+      hit == id
+    let dpr = board.stage.viewport().dpr
+    let alpha_in = @driver.canvas_alpha_at(
+      board.canvas,
+      100.0 * dpr,
+      50.0 * dpr,
+    )
+    let alpha_out = @driver.canvas_alpha_at(
+      board.canvas,
+      200.0 * dpr,
+      50.0 * dpr,
+    )
+    // Native hit testing (and a11y geometry) must follow canvasClip too.
+    let native_inside = board.canvas.element_id_at(100.0, 75.0) == "i0"
+    let native_outside = board.canvas.element_id_at(200.0, 75.0) != "i0"
+    let ok = inside &&
+      !outside &&
+      alpha_in > 0 &&
+      alpha_out == 0 &&
+      native_inside &&
+      native_outside
+    log(
+      "\{if ok { "CLIP PASS" } else { "CLIP FAIL" }}: hit_inside=\{inside} hit_outside=\{outside} alpha_inside=\{alpha_in} alpha_outside=\{alpha_out} native_inside=\{native_inside} native_outside=\{native_outside}",
+    )
+    log("SELFTEST DONE")
+  })
+}
+
+///|
 fn main {
   let doc = @driver.document()
   guard doc.query_selector("#stage") is Some(stage_el) else {
@@ -208,6 +246,7 @@ fn main {
     @driver.console_log("camera: #stage is not a canvas")
     return
   }
+  let clip_mode = @driver.js_int_param("clip") == 1
   let stage = @stage.Stage::mount(canvas) catch {
     err => {
       @driver.console_log("camera: \{mount_failure(err)}")
@@ -251,8 +290,29 @@ fn main {
     columns.push(group)
     col += 1
   }
+  let root_children : Array[@core.SceneNode] = []
+  if clip_mode {
+    // ?clip=1: wrap the left column in a 160x200 clip in scene space, so
+    // the right part of its cards is neither painted nor hit-testable.
+    root_children.push(
+      @core.SceneBuilder::clip(
+        @geom.Mat3::identity(),
+        @geom.Rect::new(x=0.0, y=0.0, width=160.0, height=200.0),
+        [columns[0]],
+      ),
+    )
+    let mut i = 1
+    while i < columns.length() {
+      root_children.push(columns[i])
+      i += 1
+    }
+  } else {
+    for column in columns {
+      root_children.push(column)
+    }
+  }
   stage.set_scene(
-    root=@core.SceneBuilder::group(@geom.Mat3::identity(), columns),
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), root_children),
   )
 
   let board : Board = {
@@ -271,5 +331,7 @@ fn main {
     run_selftest(board)
   } else if @driver.js_int_param("group") == 1 {
     run_group_selftest(board)
+  } else if clip_mode {
+    run_clip_selftest(board)
   }
 }

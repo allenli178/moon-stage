@@ -6,6 +6,13 @@ import {
 }
 
 // Values
+pub fn clip_polygon_by_quad(Array[Vec2], Array[Vec2]) -> Array[Vec2]
+
+pub fn clip_polygon_in_space(Array[(Mat3, Rect)], Mat3) -> Array[Vec2]
+
+pub fn polygon_area(Array[Vec2]) -> Double
+
+pub fn polygon_bounds(Array[Vec2]) -> Rect?
 
 // Errors
 
@@ -49,6 +56,7 @@ pub fn Rect::new(x~ : Double, y~ : Double, width~ : Double, height~ : Double) ->
 pub fn Rect::opt_approx_eq(Self?, Self?, eps? : Double) -> Bool
 pub fn Rect::scaled_by(Self, Double) -> Self
 pub fn Rect::to_fixed_array(Self) -> FixedArray[Double]
+pub fn Rect::to_quad(Self, Mat3) -> Array[Vec2]
 pub fn Rect::transform_aabb(Self, Mat3) -> Self
 
 #derive(@debug.Debug)

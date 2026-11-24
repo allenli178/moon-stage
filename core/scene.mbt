@@ -45,6 +45,27 @@ pub fn SceneBuilder::group(
 }
 
 ///|
+/// Structural clip group: no id, transform and clip fixed at construction.
+pub fn SceneBuilder::clip(
+  m : @geom.Mat3,
+  rect : @geom.Rect,
+  children : Array[SceneNode],
+) -> SceneNode {
+  Clip(id=None, m~, rect~, children~)
+}
+
+///|
+/// Clip group with an id, so `Scene::replace_group` can move it later.
+pub fn SceneBuilder::clip_named(
+  self : Self,
+  m : @geom.Mat3,
+  rect : @geom.Rect,
+  children : Array[SceneNode],
+) -> SceneNode {
+  Clip(id=Some(self.alloc()), m~, rect~, children~)
+}
+
+///|
 /// Allocates an id for the group so `Scene::replace_group` can move it later
 /// (a column, a panel, a camera rig). `node.id()` returns that id.
 pub fn SceneBuilder::group_named(
@@ -92,7 +113,7 @@ pub struct Scene {
 fn collect_props(node : SceneNode, out : Map[Int32, HtmlProps]) -> Unit {
   match node {
     Html(id~, props~) => out[id.value] = props
-    Group(children~, ..) =>
+    Group(children~, ..) | Clip(children~, ..) =>
       for child in children {
         collect_props(child, out)
       }
@@ -103,7 +124,7 @@ fn collect_props(node : SceneNode, out : Map[Int32, HtmlProps]) -> Unit {
 fn collect_groups(node : SceneNode, out : Map[Int32, @geom.Mat3]) -> Unit {
   match node {
     Html(..) => ()
-    Group(id~, m~, children~) => {
+    Group(id~, m~, children~) | Clip(id~, m~, children~, ..) => {
       match id {
         Some(gid) => out[gid.value] = m
         None => ()

@@ -42,6 +42,8 @@ pub(all) enum PlanOp {
   DrawElementTransformed(id~ : NodeId, m~ : @geom.Mat3, size~ : @geom.Size, preserve_geometry~ : Bool)
   UpdateGeometry(id~ : NodeId, transform~ : @geom.Mat3?, clip~ : @geom.Rect?, preserve_hit_order~ : Bool)
   ClearGeometry(id~ : NodeId)
+  PushClip(m~ : @geom.Mat3, rect~ : @geom.Rect)
+  PopClip
 }
 pub fn PlanOp::approx_eq(Self, Self, eps? : Double) -> Bool
 
@@ -63,6 +65,8 @@ pub fn Scene::size(Self) -> Int32
 pub struct SceneBuilder {
   // private fields
 }
+pub fn SceneBuilder::clip(@geom.Mat3, @geom.Rect, Array[SceneNode]) -> SceneNode
+pub fn SceneBuilder::clip_named(Self, @geom.Mat3, @geom.Rect, Array[SceneNode]) -> SceneNode
 pub fn SceneBuilder::group(@geom.Mat3, Array[SceneNode]) -> SceneNode
 pub fn SceneBuilder::group_named(Self, @geom.Mat3, Array[SceneNode]) -> SceneNode
 pub fn SceneBuilder::html(Self, HtmlProps) -> SceneNode
@@ -72,6 +76,7 @@ pub fn SceneBuilder::new() -> Self
 pub(all) enum SceneNode {
   Html(id~ : NodeId, props~ : HtmlProps)
   Group(id~ : NodeId?, m~ : @geom.Mat3, children~ : Array[SceneNode])
+  Clip(id~ : NodeId?, m~ : @geom.Mat3, rect~ : @geom.Rect, children~ : Array[SceneNode])
 }
 pub fn SceneNode::count_html(Self) -> Int32
 pub fn SceneNode::id(Self) -> NodeId?

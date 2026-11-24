@@ -13,7 +13,7 @@ element is painted into `<canvas content="drawable">`.
 
 ```
 geom     Mat3/Vec2/Rect — pure 2D affine math, DOMMatrix-aligned
-core     SceneNode ADT + plan_paint — PURE scheduler, zero FFI
+core     SceneNode ADT (Html / Group / Clip) + plan_paint — PURE scheduler
 driver   extern "js" FFI shell (drawElementImage, updateElementGeometry,
          paint/pointer/wheel/resize bridges, feature detection)
 stage    Stage facade — mount/set_scene/set_props(_many)/hit_test/set_camera,
@@ -140,6 +140,16 @@ panels built with `SceneBuilder::group_named` get an `NodeId` and can be moved
 later with `Stage::set_group_transform`, without touching each child's props
 (`camera/?selftest=1`, `camera/?group=1`).
 
+### Clip groups
+
+`SceneBuilder::clip(m, rect, children)` (or `clip_named`) clips a subtree to a
+rectangle in its local space; nested clips intersect. The scheduler emits
+balanced `PushClip`/`PopClip` ops, the canvas runner clips with `ctx.clip()`,
+and the overlay runner applies an element-local `clip-path` polygon. Clipped
+elements also get a `canvasClip`, so native hit testing and a11y geometry stop
+at the clip instead of only the painted pixels (`camera/?clip=1`,
+`fallback/?backend=overlay&clip=1`).
+
 ### Group drags
 
 `set_props` writes into an O(1) props override table; `set_props_many`
@@ -187,8 +197,8 @@ from that element while the event still bubbles to the canvas.
 |---|---|---|
 | hello | `moon build --target js cmd/hello` | form painted into canvas, input stays live |
 | drag | `moon build --target js cmd/drag` | pointer drag + wheel scale, scripted selftest |
-| fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0 |
-| camera | `moon build --target js cmd/camera` | pan/zoom camera, zoom-at-cursor, named column group; `?selftest=1` `?group=1` |
+| fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0, `?clip=1` checks clip parity |
+| camera | `moon build --target js cmd/camera` | pan/zoom camera, zoom-at-cursor, named column group, clip group; `?selftest=1` `?group=1` `?clip=1` |
 | kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, group drag, Ctrl+F, selection via CSS class; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` |
 | bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
@@ -201,7 +211,7 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 
 | # | invariant | where |
 |---|---|---|
-| I1 | plan == hand derivation; deterministic | pure MoonBit, 32 tests |
+| I1 | plan == hand derivation; deterministic | pure MoonBit, 46 tests |
 | I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
 | I3 | hit stack == reverse paint order | pure MoonBit |
 | I4 | browser `getElementTransform` == derived CSS transform (8/8 cards) | headless Edge |
@@ -212,6 +222,8 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 | I9 | auto backend selection plus trusted drag on both runners | headless Chrome 158 (`cmd/fallback`, canvas + `?backend=overlay`) — PASS |
 | I10 | camera pan/zoom: dests follow the matrix, zoom keeps the cursor hit | headless Chrome 158 (`camera/?selftest=1`) — PASS |
 | I11 | named group transform moves its subtree only | headless Chrome 158 (`camera/?group=1`) — PASS |
+| I12 | clip group: pixels clipped, local hits filtered, `canvasClip` bounds native hits/a11y | headless Chrome 158 (`camera/?clip=1`) — PASS |
+| I13 | overlay clip: element-local `clip-path` polygon and clipped hit testing | headless Chrome 158 (`fallback/?backend=overlay&clip=1`) — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a
@@ -254,9 +266,11 @@ dependencies.
   it should clear/re-bind those elements.
 - Rotated nodes are painted through the context transform; the snapshot is
   not re-rastered at the rotated resolution, so extreme scales soften.
-- Named groups can be transformed, but there is no per-group clip or opacity
-  yet: clips are per element and only affect hit testing (`canvasClip` never
-  clips rendering). Viewport clipping relies on the canvas bitmap bounds.
+- Clip groups clip rendering, local hit testing and native `canvasClip` on
+  both backends. Rotated clips are exact for local hits; the browser-facing
+  `canvasClip` is their AABB, so native piercing can still reach a corner
+  just outside a rotated clip. Group opacity is not implemented, and
+  viewport clipping still relies on the canvas bitmap bounds.
 
 ## API stability
 
@@ -264,7 +278,7 @@ dependencies.
 
 | frozen | notes |
 |---|---|
-| `SceneNode` | `Html(id, props)` and `Group(id?, transform, children)` |
+| `SceneNode` | `Html(id, props)`, `Group(id?, transform, children)`, `Clip(id?, transform, rect, children)` |
 | `HtmlProps` | `size`, `transform`, `z`, `clip`, `preserve_hit_order` |
 | `PaintPlan` | `DrawElement`, `DrawElementTransformed`, `UpdateGeometry`, `ClearGeometry`, preserve-aware `hit_stack` |
 | `Scene` | camera, `replace_props(_many)`, `replace_group`, hit-stack model |
@@ -273,7 +287,7 @@ dependencies.
 
 Deferred to 0.2+ (additive unless noted):
 
-- per-group clip/opacity — needs a render clip op and touches both runners;
+- group opacity and group visibility;
 - viewport culling and batched FFI calls — internal performance work;
 - OffscreenCanvas/worker snapshots;
 - keyboard focus model and multi-pointer gestures.

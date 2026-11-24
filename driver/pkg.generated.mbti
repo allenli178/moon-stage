@@ -36,11 +36,16 @@ pub fn supports_webgpu() -> Bool
 
 // Types and methods
 pub type CanvasRenderingContext2D
+pub fn CanvasRenderingContext2D::begin_path(Self) -> Unit
+pub fn CanvasRenderingContext2D::clip(Self) -> Unit
 pub fn CanvasRenderingContext2D::draw_element_image(Self, Element, Double, Double) -> Unit
 pub fn CanvasRenderingContext2D::draw_element_image_sized(Self, Element, Double, Double, Double, Double) -> Unit
 pub fn CanvasRenderingContext2D::draw_element_image_sized_opts(Self, Element, Double, Double, Double, Double, Bool) -> Unit
 pub fn CanvasRenderingContext2D::fill_rect(Self, Double, Double, Double, Double) -> Unit
+pub fn CanvasRenderingContext2D::rect(Self, Double, Double, Double, Double) -> Unit
 pub fn CanvasRenderingContext2D::reset(Self) -> Unit
+pub fn CanvasRenderingContext2D::restore(Self) -> Unit
+pub fn CanvasRenderingContext2D::save(Self) -> Unit
 pub fn CanvasRenderingContext2D::set_fill_style(Self, String) -> Unit
 pub fn CanvasRenderingContext2D::set_line_width(Self, Double) -> Unit
 pub fn CanvasRenderingContext2D::set_stroke_style(Self, String) -> Unit
@@ -58,6 +63,7 @@ pub type Element
 pub fn Element::append_child(Self, Self) -> Unit
 pub fn Element::as_html_canvas(Self) -> HtmlCanvasElement?
 pub fn Element::as_html_canvas_raw(Self) -> HtmlCanvasElement
+pub fn Element::computed_style(Self, String) -> String
 pub fn Element::get_rect(Self) -> FixedArray[Double]
 pub fn Element::measure_box(Self) -> FixedArray[Double]
 pub fn Element::set_attribute(Self, String, String) -> Unit
@@ -79,6 +85,7 @@ pub fn HtmlCanvasElement::append_child(Self, Element) -> Unit
 pub fn HtmlCanvasElement::as_element(Self) -> Element
 pub fn HtmlCanvasElement::capture_element_image(Self, Element) -> ElementImage
 pub fn HtmlCanvasElement::clear_element_geometry(Self, Element) -> Unit
+pub fn HtmlCanvasElement::element_id_at(Self, Double, Double) -> String
 pub fn HtmlCanvasElement::get_context_2d(Self) -> CanvasRenderingContext2D?
 pub fn HtmlCanvasElement::get_context_2d_raw(Self) -> CanvasRenderingContext2D
 pub fn HtmlCanvasElement::get_element_transform(Self, Element) -> FixedArray[Double]

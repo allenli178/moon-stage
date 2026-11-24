@@ -24,6 +24,8 @@ pub struct OverlayStage {
   priv mut dests : Map[Int32, @geom.Rect]
   /// Rotated/skewed nodes from the last plan (CSS space), for quad hit tests.
   priv mut transforms : Map[Int32, (@geom.Mat3, @geom.Size)]
+  /// Inherited clip stack per element (CSS space), for hit testing.
+  priv mut clips : Map[Int32, Array[(@geom.Mat3, @geom.Rect)]]
   priv mut hit_stack : Array[@core.NodeId]
   priv mut overlay_rect : @geom.Rect?
   /// Shared border-box observer, mirroring the canvas stage.
@@ -59,6 +61,7 @@ pub fn OverlayStage::mount(
     viewport: { size: { width: box[0], height: box[1], }, dpr: 1.0, },
     dests,
     transforms: Map([]),
+    clips: Map([]),
     hit_stack: [],
     overlay_rect: None,
     sizes_ro: None,
@@ -153,6 +156,9 @@ fn OverlayStage::repaint(self : Self) -> Unit {
   let plan = self.scene.plan_paint(self.viewport)
   let dests : Map[Int32, @geom.Rect] = Map([])
   let transforms : Map[Int32, (@geom.Mat3, @geom.Size)] = Map([])
+  self.clips = Map([])
+  let clip_stack : Map[Int32, (@geom.Mat3, @geom.Rect)] = Map([])
+  let mut clip_depth = 0
   let mut order = 0
   for op in plan.ops {
     match op {
@@ -166,6 +172,10 @@ fn OverlayStage::repaint(self : Self) -> Unit {
           "translate(\{dest.x}px, \{dest.y}px) scale(\{sx}, \{sy})",
         )
         el.set_style("zIndex", order.to_string())
+        let m_elem = @geom.Mat3::translate(dest.x, dest.y).mul(
+          @geom.Mat3::scale(sx, sy),
+        )
+        self.apply_clip(el, id.value, clip_stack, clip_depth, m_elem)
         dests[id.value] = dest
         order += 1
       }
@@ -186,8 +196,14 @@ fn OverlayStage::repaint(self : Self) -> Unit {
           size~,
         ).transform_aabb(m)
         transforms[id.value] = (m, size)
+        self.apply_clip(el, id.value, clip_stack, clip_depth, m)
         order += 1
       }
+      @core.PushClip(m~, rect~) => {
+        clip_depth += 1
+        clip_stack[clip_depth] = (m, rect)
+      }
+      @core.PopClip => if clip_depth > 0 { clip_depth -= 1 }
       @core.UpdateGeometry(..) => ()
       @core.ClearGeometry(..) => ()
     }
@@ -206,6 +222,78 @@ fn OverlayStage::repaint(self : Self) -> Unit {
       self.ctx.stroke_rect(r.x, r.y, r.width, r.height)
     }
     None => ()
+  }
+}
+
+///|
+/// Applies the inherited clip (if any) to one overlay card as a CSS
+/// `clip-path` polygon expressed in the card's local space. Nested clips are
+/// intersected; a fully clipped card collapses to a degenerate polygon.
+fn OverlayStage::apply_clip(
+  self : OverlayStage,
+  el : @driver.Element,
+  id_value : Int32,
+  clip_stack : Map[Int32, (@geom.Mat3, @geom.Rect)],
+  depth : Int32,
+  m_elem : @geom.Mat3,
+) -> Unit {
+  if depth == 0 {
+    el.set_style("clip-path", "none")
+    return
+  }
+  let list : Array[(@geom.Mat3, @geom.Rect)] = []
+  let mut i = 1
+  while i <= depth {
+    match clip_stack.get(i) {
+      Some(clip) => list.push(clip)
+      None => ()
+    }
+    i += 1
+  }
+  self.clips[id_value] = list
+  el.set_style("clip-path", clip_path_for(list, m_elem))
+}
+
+///|
+fn clip_path_for(
+  clips : Array[(@geom.Mat3, @geom.Rect)],
+  m_elem : @geom.Mat3,
+) -> String {
+  let poly = @geom.clip_polygon_in_space(clips, m_elem)
+  if poly.length() < 3 {
+    return "polygon(0px 0px, 0px 0px, 0px 0px)"
+  }
+  let mut out = "polygon("
+  let mut i = 0
+  for p in poly {
+    if i > 0 {
+      out += ", "
+    }
+    out += "\{p.x}px \{p.y}px"
+    i += 1
+  }
+  out + ")"
+}
+
+///|
+/// Whether `css` survives every inherited clip for this element.
+fn OverlayStage::clips_allow(
+  self : Self,
+  id_value : Int32,
+  css : @geom.Vec2,
+) -> Bool {
+  match self.clips.get(id_value) {
+    None => true
+    Some(list) => {
+      for clip in list {
+        let (m, rect) = clip
+        match m.inverse() {
+          Some(inv) => if !rect.contains_point(inv.apply(css)) { return false }
+          None => return false
+        }
+      }
+      true
+    }
   }
 }
 
@@ -255,6 +343,9 @@ pub fn OverlayStage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
 /// Front-most element at a CSS-pixel point (local model; dpr is 1).
 pub fn OverlayStage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
   for id in self.hit_stack {
+    if !self.clips_allow(id.value, css) {
+      continue
+    }
     match self.transforms.get(id.value) {
       Some((m, size)) =>
         match m.inverse() {
