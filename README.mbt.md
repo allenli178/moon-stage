@@ -9,6 +9,22 @@ Real DOM stays real: text remains searchable (Ctrl+F), inputs focusable,
 content accessible — while the scene graph decides where and how every
 element is painted into `<canvas content="drawable">`.
 
+## What it looks like
+
+![kanban board painted into a canvas with live inputs and draggable columns](docs/assets/kanban.gif)
+
+`cmd/kanban`: the cards are real DOM inside `<canvas content="drawable">` —
+type in them, search with Ctrl+F, drag a card or a column header, right-drag to
+pan, wheel over empty space to zoom.
+
+[full-resolution still](docs/assets/kanban.png)
+
+![camera demo: eight cards under a pan/zoom camera](docs/assets/camera.png)
+
+`cmd/camera`: one scene under a camera, plus a named column group and a clip
+group (`?clip=1`). Screenshots and the GIF are produced by `e2e/shots.mjs` and
+`e2e/make_gif.py` against a headless Chrome, not mocked up.
+
 ## Architecture
 
 ```

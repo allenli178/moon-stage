@@ -65,6 +65,8 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 
 ## Demo
 
+![kanban](assets/kanban.gif)
+
 | 页面 | 亮点 |
 |---|---|
 | hello | form 画进 canvas，输入仍活 |
