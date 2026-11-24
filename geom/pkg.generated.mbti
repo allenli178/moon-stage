@@ -24,6 +24,7 @@ pub fn Mat3::approx_eq(Self, Self, eps? : Double) -> Bool
 pub fn Mat3::determinant(Self) -> Double
 pub fn Mat3::identity() -> Self
 pub fn Mat3::inverse(Self) -> Self?
+pub fn Mat3::is_axis_aligned(Self, eps? : Double) -> Bool
 pub fn Mat3::mul(Self, Self) -> Self
 pub fn Mat3::opt_approx_eq(Self?, Self?, eps? : Double) -> Bool
 pub fn Mat3::rotate(Double) -> Self

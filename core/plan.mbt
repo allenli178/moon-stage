@@ -14,6 +14,17 @@ pub(all) enum PlanOp {
     src~ : @geom.Rect?,
     preserve_geometry~ : Bool,
   )
+  /// Draws an element whose transform rotates or skews it. `m` maps the
+  /// element's border box (local origin, CSS pixels) to canvas CSS pixels;
+  /// renderers apply `m` as the context transform and draw at
+  /// `(0, 0, size.width, size.height)`. The browser's automatic geometry
+  /// sync then records the rotated quad for hit testing and a11y.
+  DrawElementTransformed(
+    id~ : NodeId,
+    m~ : @geom.Mat3,
+    size~ : @geom.Size,
+    preserve_geometry~ : Bool,
+  )
   /// Manual geometry sync: sets `canvasTransform` (canvas CSS pixel space,
   /// `None` = keep the browser-derived value) and optionally `canvasClip`.
   /// Mandatory on WebGL/WebGPU paths and for `preserveHitTestOrder`/clip
@@ -53,6 +64,15 @@ pub fn PlanOp::approx_eq(
       preserve_geometry == pg2 &&
       dest.approx_eq(dest2, eps~) &&
       @geom.Rect::opt_approx_eq(src, src2, eps~)
+    (
+      DrawElementTransformed(id~, m~, size~, preserve_geometry~),
+      DrawElementTransformed(id=id2, m=m2, size=size2, preserve_geometry=pg2),
+    ) =>
+      id == id2 &&
+      preserve_geometry == pg2 &&
+      m.approx_eq(m2, eps~) &&
+      (size.width - size2.width).abs() <= eps &&
+      (size.height - size2.height).abs() <= eps
     (
       UpdateGeometry(id~, transform~, clip~, preserve_hit_order~),
       UpdateGeometry(id=id2, transform=t2, clip=clip2, preserve_hit_order=ph2),
@@ -100,6 +120,7 @@ pub fn PaintPlan::draw_order(self : Self) -> Array[NodeId] {
   for op in self.ops {
     match op {
       DrawElement(id~, ..) => ids.push(id)
+      DrawElementTransformed(id~, ..) => ids.push(id)
       _ => ()
     }
   }

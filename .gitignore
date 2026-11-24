@@ -12,3 +12,6 @@ cmd/drag/drag.js
 cmd/kanban/kanban.js
 cmd/bench/bench.js
 cmd/glass/glass.js
+cmd/fallback/fallback.js
+ci-chrome.log
+ci-http.log

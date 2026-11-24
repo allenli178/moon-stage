@@ -10,19 +10,32 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 - `core` 零 FFI：`(Scene, Viewport) -> PaintPlan` 纯函数调度器，脏集驱动的
   UpdateGeometry 发射规则（preserveHitTestOrder / canvasClip），稳定 z 排序，
   CSS↔设备像素闭式推导——全部属性测试覆盖，无需浏览器即可验证。
+- props 覆盖表：单节点更新 O(1)（不再整树重建），`set_props_many` 一次重绘完成
+  组拖拽；元素级 ResizeObserver 把 DOM reflow 同步回场景。
+- 旋转/斜切走 `DrawElementTransformed`：画布 CTM 绘制 + 浏览器自动几何，
+  命中用逆变换判定四边形，AABB 只用于布局兜底。
 - `driver` 薄 FFI 壳：`extern "js"` 全套绑定 + nullable 编组模式 + 快照竞态
   处理；`geom`/`core` 后端无关（wasm-gc/native 可编）。
 - 生成的 `.mbti` 即形式化 API 文档，评审可直接 diff。
 
 **03 生态增量**
 - mooncakes 首个 HTML-in-Canvas 场景图库（调研确认无同类）。
+- `mount_any` 自动后端选择 + `Mounted` 统一门面：同一份场景代码跑 canvas
+  或 DOM overlay，`cmd/fallback` 演示两种后端与真实拖拽。
 - 双后端 runner 复用同一 PaintPlan：canvas 快照 + DOM overlay fallback，
   天然差分可测。
 - 工具链边界实测沉淀：webapi 0.5.0 元数据不兼容、`T?` 编组、`#borrow`、
   虚拟时间测量陷阱——为后来的 MoonBit Web 项目铺路。
 
 **04 验证**
-- 28 项纯 MoonBit 测试（I1–I3：调度结构 / 几何性质 / 命中栈语义）。
+- 32 项纯 MoonBit 测试（I1–I3：调度结构 / 几何性质 / 命中栈语义）。
+- I7 元素尺寸随 DOM reflow 同步（`?sizes=1`）：只改 CSS，props / dest / 命中框三者一致。
+- I8 旋转链路（`?rotate=1`）：几何矩阵旋转、像素确实旋转（AABB 角透明）、命中按四边形判定。
+- I9 自动后端：`mount_any` 选中 canvas / `?backend=overlay` 强制 overlay，
+  两种后端都通过可信指针拖拽验收。
+- `e2e/accept.mjs` 一条命令跑完全部验收（无 API 时跳过 canvas 项、仍跑
+  overlay），CI 在每次 push/PR 执行 `moon check --deny-warn` + 测试 + 构建
+  + 浏览器验收。
 - 浏览器对拍 I4（8/8 卡 `getElementTransform` ≈ 推导）、I5（手动几何往返），
   WebGPU 动画路径 I5-3D PASS。
 - I6 真实指针穿透 PASS（Chrome 158 + CDP `Input`），并断言事件按
@@ -49,6 +62,6 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 
 ## Roadmap
 
-- I7 探测随 Chromium 补齐自动转 PASS（I6 已转 PASS）
+- 其余浏览器实现缺口探测随 Chromium 补齐自动转 PASS（I6 已转 PASS）
 - OffscreenCanvas/worker 快照路径（`captureElementImage` transfer）
 - wasm-gc 调度核心（host-import FFI）与 WebGPU 绑定包

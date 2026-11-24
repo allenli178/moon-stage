@@ -135,3 +135,11 @@ pub fn Mat3::opt_approx_eq(
     (_, _) => false
   }
 }
+
+///|
+/// Whether the linear part is axis-aligned (`b ≈ c ≈ 0`): translation and
+/// scale only, no rotation or shear. Only these transforms let the border-box
+/// AABB double as the drawn quad, which is what the 2D draw fast path needs.
+pub fn Mat3::is_axis_aligned(self : Self, eps~ : Double = 1.0e-9) -> Bool {
+  self.b.abs() <= eps && self.c.abs() <= eps
+}

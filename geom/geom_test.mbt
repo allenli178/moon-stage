@@ -79,3 +79,16 @@ test "Rect::contains_point is edge-inclusive and excludes just-outside" {
   assert_false(r.contains_point({ x: 60.001, y: 35.0, }))
   assert_false(r.contains_point({ x: 35.0, y: 50.001, }))
 }
+
+///|
+test "Mat3::is_axis_aligned accepts translate/scale and rejects rotation/shear" {
+  assert_true(@geom.Mat3::translate(3.0, 4.0).is_axis_aligned())
+  assert_true(@geom.Mat3::scale(2.0, 0.5).is_axis_aligned())
+  assert_false(@geom.Mat3::rotate(0.5).is_axis_aligned())
+  assert_false(@geom.Mat3::shear(0.25).is_axis_aligned())
+  assert_false(
+    @geom.Mat3::translate(1.0, 2.0)
+    .mul(@geom.Mat3::rotate(1.0))
+    .is_axis_aligned(),
+  )
+}

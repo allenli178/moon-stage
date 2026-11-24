@@ -45,23 +45,51 @@ pub fn SceneBuilder::group(
 }
 
 ///|
-/// A mutable scene graph with dirty tracking. Mutation happens through
-/// `replace_props` (drag/scale hot path) and full `Scene::new` rebuilds
-/// (`Stage::set_scene`); both feed the dirty set that `plan_paint` consumes
-/// to decide which elements need explicit `UpdateGeometry` ops.
+/// A mutable scene graph with dirty tracking. Structural changes go through
+/// `Scene::new` (`Stage::set_scene`); per-node updates go through
+/// `replace_props` / `replace_props_many`, which write into an override table
+/// in O(1) per node instead of rebuilding the tree. Both feed the dirty set
+/// that `plan_paint` consumes to decide which elements need explicit
+/// `UpdateGeometry` ops.
 #derive(Debug)
 pub struct Scene {
-  priv mut root : SceneNode
+  priv root : SceneNode
   /// Everything dirty — set on construction and full rebuilds; consumed
   /// (reset) by the first `plan_paint` afterwards.
   priv mut all_dirty : Bool
   /// Per-node dirty flags since the last plan; consumed by `plan_paint`.
   priv mut node_dirty : Map[Int32, Unit]
+  /// Props applied on top of the tree (drag/scale/size hot path). The tree
+  /// keeps the props captured at build time, so an update costs one map
+  /// write and the paint plan reads through this table.
+  priv props_override : Map[Int32, HtmlProps]
+  /// Props captured at construction, indexed by id — makes `props` and the
+  /// "does this id exist" check O(1) even for nodes that were never updated.
+  priv base_props : Map[Int32, HtmlProps]
+}
+
+///|
+fn collect_props(node : SceneNode, out : Map[Int32, HtmlProps]) -> Unit {
+  match node {
+    Html(id~, props~) => out[id.value] = props
+    Group(children~, ..) =>
+      for child in children {
+        collect_props(child, out)
+      }
+  }
 }
 
 ///|
 pub fn Scene::new(root~ : SceneNode) -> Scene {
-  { root, all_dirty: true, node_dirty: Map([]), }
+  let base_props : Map[Int32, HtmlProps] = Map([])
+  collect_props(root, base_props)
+  {
+    root,
+    all_dirty: true,
+    node_dirty: Map([]),
+    props_override: Map([]),
+    base_props,
+  }
 }
 
 ///|
@@ -73,73 +101,47 @@ pub fn Scene::size(self : Self) -> Int32 {
 ///|
 /// Replaces the props of the `Html` node with `id`, keeping tree shape.
 /// Marks the node dirty. Returns false when `id` is not present.
+///
+/// O(1): the value lands in the props override table, so dragging a node in
+/// a large scene no longer rebuilds the whole tree per pointer event.
 pub fn Scene::replace_props(
   self : Self,
   id : NodeId,
   props : HtmlProps,
 ) -> Bool {
-  match replace_props_in(self.root, id, props) {
-    Some(new_root) => {
-      self.root = new_root
-      self.node_dirty[id.value] = ()
-      true
-    }
-    None => false
+  if self.base_props.get(id.value) is None {
+    return false
   }
+  self.props_override[id.value] = props
+  self.node_dirty[id.value] = ()
+  true
 }
 
 ///|
-fn replace_props_in(
-  node : SceneNode,
-  id : NodeId,
-  props : HtmlProps,
-) -> SceneNode? {
-  match node {
-    Html(id=nid, props=_) =>
-      if nid == id {
-        Some(Html(id~, props~))
-      } else {
-        None
-      }
-    Group(m~, children~) => {
-      let mut changed = false
-      let new_children : Array[SceneNode] = []
-      for child in children {
-        match replace_props_in(child, id, props) {
-          Some(new_child) => {
-            new_children.push(new_child)
-            changed = true
-          }
-          None => new_children.push(child)
-        }
-      }
-      if changed {
-        Some(Group(m~, children=new_children))
-      } else {
-        None
-      }
+/// Replaces several nodes' props in one call (group drag, multi-select,
+/// batched resize). Unknown ids are skipped; returns how many updates landed.
+/// Renderers pair this with a single repaint.
+pub fn Scene::replace_props_many(
+  self : Self,
+  updates : Array[(NodeId, HtmlProps)],
+) -> Int32 {
+  let mut applied = 0
+  for update in updates {
+    let id = update.0
+    if self.base_props.get(id.value) is Some(_) {
+      self.props_override[id.value] = update.1
+      self.node_dirty[id.value] = ()
+      applied += 1
     }
   }
+  applied
 }
 
 ///|
 /// Current props of the `Html` node with `id`; `None` for missing ids.
 pub fn Scene::props(self : Self, id : NodeId) -> HtmlProps? {
-  find_props(self.root, id)
-}
-
-///|
-fn find_props(node : SceneNode, id : NodeId) -> HtmlProps? {
-  match node {
-    Html(id=nid, props~) => if nid == id { Some(props) } else { None }
-    Group(m=_, children~) => {
-      for child in children {
-        let found = find_props(child, id)
-        if found is Some(_) {
-          return found
-        }
-      }
-      None
-    }
+  match self.props_override.get(id.value) {
+    Some(props) => Some(props)
+    None => self.base_props.get(id.value)
   }
 }

@@ -22,8 +22,13 @@ pub struct OverlayStage {
   /// dpr is fixed at 1: overlay coordinates are CSS pixels by definition.
   priv mut viewport : @core.Viewport
   priv mut dests : Map[Int32, @geom.Rect]
+  /// Rotated/skewed nodes from the last plan (CSS space), for quad hit tests.
+  priv mut transforms : Map[Int32, (@geom.Mat3, @geom.Size)]
   priv mut hit_stack : Array[@core.NodeId]
   priv mut overlay_rect : @geom.Rect?
+  /// Shared border-box observer, mirroring the canvas stage.
+  priv mut sizes_ro : @driver.ElementSizeObserver?
+  priv mut size_repaint_pending : Bool
 }
 
 ///|
@@ -42,7 +47,7 @@ pub fn OverlayStage::mount(
   let elements : Map[Int32, @driver.Element] = Map([])
   let natural : Map[Int32, @geom.Size] = Map([])
   let dests : Map[Int32, @geom.Rect] = Map([])
-  {
+  let stage : OverlayStage = {
     canvas,
     ctx,
     overlay,
@@ -53,8 +58,58 @@ pub fn OverlayStage::mount(
     ),
     viewport: { size: { width: box[0], height: box[1], }, dpr: 1.0, },
     dests,
+    transforms: Map([]),
     hit_stack: [],
     overlay_rect: None,
+    sizes_ro: None,
+    size_repaint_pending: false,
+  }
+  let ro = @driver.observe_element_sizes((id_value, w, h) => {
+    stage.on_element_size(id_value, w, h)
+  })
+  stage.sizes_ro = Some(ro)
+  stage
+}
+
+///|
+/// Stops the element observer; call when the fallback stage is dropped.
+pub fn OverlayStage::unmount(self : Self) -> Unit {
+  match self.sizes_ro {
+    Some(ro) => ro.disconnect()
+    None => ()
+  }
+}
+
+///|
+/// Element reflow: the overlay's scale factor is dest/natural, so both the
+/// scene size and the natural size must move together.
+fn OverlayStage::on_element_size(
+  self : Self,
+  id_value : Int32,
+  w : Double,
+  h : Double,
+) -> Unit {
+  let id : @core.NodeId = { value: id_value, }
+  guard self.scene.props(id) is Some(props) else { return }
+  if (props.size.width - w).abs() <= 0.5 && (props.size.height - h).abs() <= 0.5 {
+    return
+  }
+  let resized : @core.HtmlProps = {
+    size: { width: w, height: h, },
+    transform: props.transform,
+    z: props.z,
+    clip: props.clip,
+    preserve_hit_order: props.preserve_hit_order,
+  }
+  if self.scene.replace_props(id, resized) {
+    self.natural[id_value] = { width: w, height: h, }
+    if !self.size_repaint_pending {
+      self.size_repaint_pending = true
+      @driver.set_timeout(0, () => {
+        self.size_repaint_pending = false
+        self.repaint()
+      })
+    }
   }
 }
 
@@ -75,6 +130,11 @@ pub fn OverlayStage::bind(
   let box = element.measure_box()
   self.elements[id.value] = element
   self.natural[id.value] = { width: box[0], height: box[1], }
+  element.set_attribute("data-ms-node", id.value.to_string())
+  match self.sizes_ro {
+    Some(ro) => ro.observe(element)
+    None => ()
+  }
 }
 
 ///|
@@ -92,6 +152,7 @@ pub fn OverlayStage::sync_viewport(self : Self) -> Unit {
 fn OverlayStage::repaint(self : Self) -> Unit {
   let plan = self.scene.plan_paint(self.viewport)
   let dests : Map[Int32, @geom.Rect] = Map([])
+  let transforms : Map[Int32, (@geom.Mat3, @geom.Size)] = Map([])
   let mut order = 0
   for op in plan.ops {
     match op {
@@ -108,11 +169,31 @@ fn OverlayStage::repaint(self : Self) -> Unit {
         dests[id.value] = dest
         order += 1
       }
+      @core.DrawElementTransformed(id~, m~, size~, preserve_geometry=_) => {
+        guard self.elements.get(id.value) is Some(el) else { continue }
+        guard self.natural.get(id.value) is Some(nat) else { continue }
+        let sx = if nat.width > 0.0 { size.width / nat.width } else { 1.0 }
+        let sy = if nat.height > 0.0 { size.height / nat.height } else { 1.0 }
+        // CSS matrix() uses the same a,b,c,d,e,f layout; the trailing scale
+        // maps the element's natural box onto the scene size first.
+        el.set_style(
+          "transform",
+          "matrix(\{m.a}, \{m.b}, \{m.c}, \{m.d}, \{m.e}, \{m.f}) scale(\{sx}, \{sy})",
+        )
+        el.set_style("zIndex", order.to_string())
+        dests[id.value] = @geom.Rect::border_box(
+          origin={ x: 0.0, y: 0.0, },
+          size~,
+        ).transform_aabb(m)
+        transforms[id.value] = (m, size)
+        order += 1
+      }
       @core.UpdateGeometry(..) => ()
       @core.ClearGeometry(..) => ()
     }
   }
   self.dests = dests
+  self.transforms = transforms
   self.hit_stack = plan.hit_stack
   match self.overlay_rect {
     Some(r) => {
@@ -151,6 +232,19 @@ pub fn OverlayStage::set_props(
 }
 
 ///|
+/// Batched counterpart of `set_props`: one repaint for the whole group.
+pub fn OverlayStage::set_props_many(
+  self : Self,
+  updates : Array[(@core.NodeId, @core.HtmlProps)],
+) -> Int32 {
+  let applied = self.scene.replace_props_many(updates)
+  if applied > 0 {
+    self.repaint()
+  }
+  applied
+}
+
+///|
 pub fn OverlayStage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
   self.scene.props(id)
 }
@@ -159,12 +253,34 @@ pub fn OverlayStage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
 /// Front-most element at a CSS-pixel point (local model; dpr is 1).
 pub fn OverlayStage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
   for id in self.hit_stack {
-    guard self.dests.get(id.value) is Some(dest) else { continue }
-    if dest.contains_point(css) {
-      return Some(id)
+    match self.transforms.get(id.value) {
+      Some((m, size)) =>
+        match m.inverse() {
+          Some(inv) => {
+            let local_pt = inv.apply(css)
+            if local_pt.x >= 0.0 &&
+              local_pt.x <= size.width &&
+              local_pt.y >= 0.0 &&
+              local_pt.y <= size.height {
+              return Some(id)
+            }
+          }
+          None => ()
+        }
+      None =>
+        match self.dests.get(id.value) {
+          Some(dest) => if dest.contains_point(css) { return Some(id) }
+          None => ()
+        }
     }
   }
   None
+}
+
+///|
+/// Current viewport (CSS size; overlay dpr is always 1).
+pub fn OverlayStage::viewport(self : Self) -> @core.Viewport {
+  self.viewport
 }
 
 ///|

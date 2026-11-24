@@ -61,3 +61,49 @@ pub extern "js" fn HtmlCanvasElement::get_grid_size(
   self : Self,
 ) -> FixedArray[Int32] =
   #| (c) => [c.width, c.height]
+
+///|
+/// One `ResizeObserver` shared by every drawable element a stage binds.
+/// `Stage::bind` stamps each element with `data-ms-node`, and this observer
+/// reports border-box size changes in CSS pixels keyed by that id. Callbacks
+/// fire per entry; the stage coalesces them into a single repaint.
+pub type ElementSizeObserver
+
+///|
+/// Creates the shared element observer. Elements must carry
+/// `data-ms-node="<id>"` before they are observed (`Stage::bind` does this).
+/// `border-box` keeps padding/border in the size, matching
+/// `getBoundingClientRect()` that scenes are built from.
+#borrow(f)
+pub extern "js" fn observe_element_sizes(
+  f : (Int32, Double, Double) -> Unit,
+) -> ElementSizeObserver =
+  #| (f) => {
+  #|   const ro = new ResizeObserver((entries) => {
+  #|     for (const entry of entries) {
+  #|       const el = entry.target
+  #|       if (!el || !el.isConnected) continue
+  #|       const raw = el.getAttribute('data-ms-node')
+  #|       if (raw === null) continue
+  #|       const box = entry.borderBoxSize && entry.borderBoxSize[0]
+  #|       const w = box ? box.inlineSize : entry.contentRect.width
+  #|       const h = box ? box.blockSize : entry.contentRect.height
+  #|       f(parseInt(raw, 10), w, h)
+  #|     }
+  #|   })
+  #|   return ro
+  #| }
+
+///|
+/// Starts observing one element (idempotent per element).
+#borrow(self, el)
+pub extern "js" fn ElementSizeObserver::observe(
+  self : Self,
+  el : Element,
+) -> Unit =
+  #| (ro, el) => ro.observe(el, { box: 'border-box' })
+
+///|
+#borrow(self)
+pub extern "js" fn ElementSizeObserver::disconnect(self : Self) -> Unit =
+  #| (ro) => ro.disconnect()

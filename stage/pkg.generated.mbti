@@ -28,7 +28,9 @@ pub fn Stage::mount(@driver.HtmlCanvasElement) -> Self raise
 pub fn Stage::props(Self, @core.NodeId) -> @core.HtmlProps?
 pub fn Stage::set_overlay_rect(Self, rect~ : @geom.Rect?) -> Unit
 pub fn Stage::set_props(Self, id~ : @core.NodeId, props~ : @core.HtmlProps) -> Bool
+pub fn Stage::set_props_many(Self, Array[(@core.NodeId, @core.HtmlProps)]) -> Int32
 pub fn Stage::set_scene(Self, root~ : @core.SceneNode) -> Unit
+pub fn Stage::unmount(Self) -> Unit
 pub fn Stage::viewport(Self) -> @core.Viewport
 
 // Type aliases

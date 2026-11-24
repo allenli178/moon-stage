@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage fallback — one scene, two backends</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 24px;
+        background: #fafafa;
+        color: #222;
+      }
+      #wrap {
+        position: relative;
+        width: 640px;
+        height: 420px;
+      }
+      #stage {
+        width: 640px;
+        height: 420px;
+        background: #fff;
+        border-radius: 10px;
+        display: block;
+        touch-action: none;
+      }
+      #overlay {
+        position: absolute;
+        inset: 0;
+        border-radius: 10px;
+        background: #fbfbfd;
+        overflow: hidden;
+        display: none;
+      }
+      #stage form,
+      #overlay form {
+        display: block;
+        margin: 0;
+        padding: 10px 14px;
+        width: 200px;
+        border: 1px solid #b6c8ee;
+        border-radius: 8px;
+        background: #eef4ff;
+      }
+      #stage label,
+      #overlay label {
+        font: 600 12px system-ui, sans-serif;
+        display: block;
+        margin-bottom: 4px;
+      }
+      #stage input,
+      #overlay input {
+        font: 13px system-ui, sans-serif;
+        padding: 4px 8px;
+        border: 1px solid #c8c8c8;
+        border-radius: 6px;
+        width: 160px;
+      }
+      #status,
+      #probe {
+        font: 12px ui-monospace, monospace;
+        color: #666;
+        margin: 8px 0 0;
+        max-width: 640px;
+        overflow-wrap: anywhere;
+      }
+      code {
+        background: #eee;
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>moon-stage fallback</h1>
+    <p>
+      One scene, two runners. <code>mount_any</code> takes HTML-in-Canvas when
+      available and falls back to a DOM overlay otherwise. Add
+      <code>?backend=overlay</code> to force the overlay path;
+      <code>?selftest=1</code> drags a card and checks the dest rect.
+    </p>
+    <div id="wrap">
+      <canvas id="stage" content="drawable">
+        <form drawable id="card0">
+          <label for="i0">one · canvas or overlay</label>
+          <input id="i0" value="same scene, same plan" />
+        </form>
+        <form drawable id="card1">
+          <label for="i1">two · drag me</label>
+          <input id="i1" value="pointer stays backend-agnostic" />
+        </form>
+        <form drawable id="card2">
+          <label for="i2">three · inputs stay live</label>
+          <input id="i2" value="focus me either way" />
+        </form>
+      </canvas>
+      <div id="overlay"></div>
+    </div>
+    <p id="status">booting…</p>
+    <p id="probe"></p>
+    <script>
+      const statusEl = document.getElementById('status')
+      const probeEl = document.getElementById('probe')
+      const orig = console.log.bind(console)
+      const logLines = []
+      console.log = (...args) => {
+        const line = args.join(' ')
+        statusEl.textContent = line
+        logLines.push(line)
+        if (logLines.length > 12) logLines.shift()
+        probeEl.textContent = logLines.join(' | ')
+        orig(...args)
+      }
+    </script>
+    <script type="module" src="./fallback.js"></script>
+  </body>
+</html>

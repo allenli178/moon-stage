@@ -256,3 +256,35 @@ pub extern "js" fn HtmlCanvasElement::capture_element_image(
 #borrow(self)
 pub extern "js" fn ElementImage::close(self : Self) -> Unit =
   #| (img) => img.close()
+
+///|
+/// Sets the 2D context transform (canvas grid space). Used by the rotated
+/// draw path: `drawElementImage` is a canvas draw operation, so it follows the
+/// CTM, and the browser's automatic geometry sync then records the rotated
+/// quad. Callers restore identity before drawing chrome.
+#borrow(self)
+pub extern "js" fn CanvasRenderingContext2D::set_transform(
+  self : Self,
+  a : Double,
+  b : Double,
+  c : Double,
+  d : Double,
+  e : Double,
+  f : Double,
+) -> Unit =
+  #| (ctx, a, b, c, d, e, f) => ctx.setTransform(a, b, c, d, e, f)
+
+///|
+/// Alpha of one canvas-grid pixel — demos use it to prove rotated nodes are
+/// actually painted rotated (the AABB corner stays empty). Re-acquiring the
+/// 2D context is safe: `getContext('2d')` returns the existing one.
+#borrow(c)
+pub extern "js" fn canvas_alpha_at(
+  c : HtmlCanvasElement,
+  x : Double,
+  y : Double,
+) -> Int32 =
+  #| (c, x, y) => {
+  #|   const ctx = c.getContext('2d')
+  #|   return ctx ? ctx.getImageData(x, y, 1, 1).data[3] : -1
+  #| }

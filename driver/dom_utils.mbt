@@ -109,3 +109,40 @@ pub extern "js" fn js_int_param(name : String) -> Int32 =
   #|   const v = parseInt(new URLSearchParams(location.search).get(name) ?? '0')
   #|   return Number.isFinite(v) ? v : 0
   #| }
+
+///|
+/// A string query parameter (`""` when absent) — demos use it for
+/// `?backend=overlay`-style switches.
+pub extern "js" fn js_string_param(name : String) -> String =
+  #| (name) => new URLSearchParams(location.search).get(name) ?? ''
+
+///|
+/// Pointer tracking on an arbitrary host element (the DOM-overlay host):
+/// `pointerdown` comes from the host, while move/up listen on the document so
+/// a drag survives leaving the box. Coordinates are CSS pixels relative to the
+/// host border box — the same space the overlay runs in.
+#borrow(self, on_down, on_move, on_up)
+pub extern "js" fn Element::track_pointer(
+  self : Self,
+  on_down : (Double, Double, Int32) -> Unit,
+  on_move : (Double, Double) -> Unit,
+  on_up : (Double, Double) -> Unit,
+) -> Unit =
+  #| (host, on_down, on_move, on_up) => {
+  #|   const rel = (e) => {
+  #|     const r = host.getBoundingClientRect()
+  #|     return [e.clientX - r.left, e.clientY - r.top]
+  #|   }
+  #|   host.addEventListener('pointerdown', (e) => {
+  #|     const [x, y] = rel(e)
+  #|     on_down(x, y, e.button)
+  #|   })
+  #|   document.addEventListener('pointermove', (e) => {
+  #|     const [x, y] = rel(e)
+  #|     on_move(x, y)
+  #|   })
+  #|   document.addEventListener('pointerup', (e) => {
+  #|     const [x, y] = rel(e)
+  #|     on_up(x, y)
+  #|   })
+  #| }

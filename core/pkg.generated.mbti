@@ -38,6 +38,7 @@ pub fn PaintPlan::draw_order(Self) -> Array[NodeId]
 #derive(@debug.Debug)
 pub(all) enum PlanOp {
   DrawElement(id~ : NodeId, dest~ : @geom.Rect, src~ : @geom.Rect?, preserve_geometry~ : Bool)
+  DrawElementTransformed(id~ : NodeId, m~ : @geom.Mat3, size~ : @geom.Size, preserve_geometry~ : Bool)
   UpdateGeometry(id~ : NodeId, transform~ : @geom.Mat3?, clip~ : @geom.Rect?, preserve_hit_order~ : Bool)
   ClearGeometry(id~ : NodeId)
 }
@@ -51,6 +52,7 @@ pub fn Scene::new(root~ : SceneNode) -> Self
 pub fn Scene::plan_paint(Self, Viewport) -> PaintPlan
 pub fn Scene::props(Self, NodeId) -> HtmlProps?
 pub fn Scene::replace_props(Self, NodeId, HtmlProps) -> Bool
+pub fn Scene::replace_props_many(Self, Array[(NodeId, HtmlProps)]) -> Int32
 pub fn Scene::size(Self) -> Int32
 
 #derive(@debug.Debug)

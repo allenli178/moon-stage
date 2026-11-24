@@ -16,14 +16,16 @@ geom     Mat3/Vec2/Rect — pure 2D affine math, DOMMatrix-aligned
 core     SceneNode ADT + plan_paint — PURE scheduler, zero FFI
 driver   extern "js" FFI shell (drawElementImage, updateElementGeometry,
          paint/pointer/wheel/resize bridges, feature detection)
-stage    Stage facade — mount/set_scene/set_props/hit_test
+stage    Stage facade — mount/set_scene/set_props(_many)/hit_test,
+         per-element layout observation, rotated draw path
 fallback OverlayStage — the SAME PaintPlan executed as DOM overlay
-         (CSS transforms) for browsers without the API
+         (CSS transforms); `mount_any` picks canvas or overlay
 ```
 
 The scheduler is a pure function of its inputs, `(Scene, Viewport) ->
-PaintPlan`, and has no outside-world effects: the only mutation is consuming
-the dirty set. Plans are plain data, which makes them property-testable
+PaintPlan`, and has no outside-world effects: the only per-frame mutation is
+consuming the dirty set, and node updates land in an override table rather
+than rebuilding the tree. Plans are plain data, which makes them property-testable
 without a browser, runnable by two backends (canvas snapshots / DOM overlay),
 and reviewable as a formal API via generated `.mbti` interfaces.
 
@@ -113,14 +115,48 @@ test {
 }
 ```
 
+### Layout follows the DOM
+
+`Stage::bind` tags each element and observes its border box, so a reflow
+(text wrap, responsive rules, an input that grows) updates `props.size`, the
+dest rect and the hit box without rebuilding the scene. A burst of
+observations is coalesced into one repaint (`kanban/?sizes=1`).
+
+### Rotation and skew
+
+An axis-aligned transform keeps the fast AABB draw path. Rotation/shear
+emits `DrawElementTransformed`: the snapshot is drawn in element space under
+the context transform, the browser records the rotated quad for hit
+testing/a11y, and `Stage::hit_test` inverse-maps the point into element space
+(`kanban/?rotate=1` checks pixels, geometry and hits). `dest_of` still returns
+the AABB for rotated nodes — use `hit_test` for exactness.
+
+### Group drags
+
+`set_props` writes into an O(1) props override table; `set_props_many`
+applies a whole selection with a single repaint. The kanban group drag uses
+the batched call instead of one repaint per selected card.
+
+### Choosing a backend
+
+`@fallback.mount_any(canvas~, overlay~)` mounts the canvas runner when the API
+exists and the overlay runner otherwise; `Mounted` forwards `bind`,
+`set_scene`, `set_props(_many)`, `hit_test`, `dest_of` and `unmount`, so scene
+code never branches on the backend. The overlay host must be positioned
+exactly over the canvas, and pointer tracking goes through
+`Element::track_pointer` (down on the host, move/up on the document) because
+overlay cards are real DOM above the canvas.
+
 ## Browser wiring (demo)
 
 ```mbt nocheck
 let stage = @stage.Stage::mount(canvas) // feature detection + RO wiring
 stage.bind(id~, element=form)           // NodeId -> drawable element
 stage.set_scene(root~)                  // marks dirty, paints, requestPaint
-stage.set_props(id~, props~)            // drag/scale hot path
-stage.hit_test({ x, y })                // local hit model (front-most first)
+stage.set_props(id~, props~)            // drag/scale hot path (O(1))
+stage.set_props_many(updates)           // group drag: one repaint
+stage.hit_test({ x, y })                // local hit model (front-most first, quad-aware)
+stage.unmount()                         // disconnect observers + paint handler
 ```
 
 DOM mutations belong in input handlers, never inside `paint` (they apply on
@@ -140,7 +176,8 @@ from that element while the event still bubbles to the canvas.
 |---|---|---|
 | hello | `moon build --target js cmd/hello` | form painted into canvas, input stays live |
 | drag | `moon build --target js cmd/drag` | pointer drag + wheel scale, scripted selftest |
-| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, group drag, Ctrl+F, selection via CSS class; `?selftest=1` `?diff=1` `?hit=1` |
+| fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0 |
+| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, group drag, Ctrl+F, selection via CSS class; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` |
 | bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
 
@@ -152,21 +189,32 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 
 | # | invariant | where |
 |---|---|---|
-| I1 | plan == hand derivation; deterministic | pure MoonBit, 28 tests |
+| I1 | plan == hand derivation; deterministic | pure MoonBit, 32 tests |
 | I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
 | I3 | hit stack == reverse paint order | pure MoonBit |
 | I4 | browser `getElementTransform` == derived CSS transform (8/8 cards) | headless Edge |
 | I5 | manual `updateElementGeometry` -> `getBoundingClientRect` match; also on the animated WebGPU path (I5-3D) | headless Edge |
 | I6 | trusted pointer events pierce into the drawable subtree, and the canvas-relative coords land inside the card (`I6-COORD`) | headless Chrome 158, CDP `Input` — PASS |
+| I7 | element reflow (CSS-only width change) reaches `props.size`, the dest rect and the hit box | headless Chrome 158 (`?sizes=1`) — PASS |
+| I8 | rotated node: geometry matrix rotated, pixels rotated (AABB corner empty), quad-accurate hit test | headless Chrome 158 (`?rotate=1`) — PASS |
+| I9 | auto backend selection plus trusted drag on both runners | headless Chrome 158 (`cmd/fallback`, canvas + `?backend=overlay`) — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a
 drag (`kanban/?diff=1`).
 
+`e2e/accept.mjs` runs the whole matrix against a headless Chrome over CDP
+(Node ≥ 22 for the built-in WebSocket; one command after serving the repo and
+opening a debugging port). It skips
+the canvas checks when `drawElementImage` is missing and always exercises the
+overlay runner, so the fallback stays covered on browsers without the API.
+`.github/workflows/ci.yml` runs `moon check --deny-warn`, `moon test`, the JS
+build and that suite on every push/PR.
+
 Benchmark (real-clock, CDP, headless Edge): 1000 cards = 0.8 ms/frame
 (1000 `drawElementImage` + full replan), cold start 8.7 ms; 5000 cards =
-20 ms/frame, cold start 17.4 ms. Re-run on Chrome 158 / macOS: 0.88 ms and
-4.8 ms per frame, cold start 9.3 / 24.7 ms. These are submission costs (plan
+20 ms/frame, cold start 17.4 ms. Re-run on Chrome 158 / macOS: 0.86 ms and
+4.5-5.0 ms per frame (after the props-override table), cold start 10.4 / 21.5-27.2 ms. These are submission costs (plan
 plus draw calls inside the input handler); raster/composite happens
 asynchronously and is not included, and `fps_est` is capped at 60 rather than
 measured. Artifact size: kanban demo 20.5 KB gzipped, no runtime
@@ -185,6 +233,10 @@ dependencies.
   geometry-sync-only and reports this precisely).
 - `preserveHitTestOrder` semantics are modeled and emitted, but the local
   hit model assumes frame-fresh ordering.
+- Rotated nodes are painted through the context transform; the snapshot is
+  not re-rastered at the rotated resolution, so extreme scales soften. Group
+  transforms are still fixed at construction — move children, or rebuild with
+  `set_scene`.
 
 ## License
 

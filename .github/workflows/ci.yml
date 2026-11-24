@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Toolchain versions
+        run: moon version --all
+
+      - name: Type check
+        run: moon check --deny-warn
+
+      - name: Unit and property tests
+        run: moon test
+
+      - name: Build JS demos
+        run: |
+          moon build --target js
+          for d in hello drag kanban bench glass fallback; do
+            cp "_build/js/debug/build/cmd/$d/$d.js" "cmd/$d/$d.js"
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Serve demos
+        run: python3 -m http.server 8765 --bind 127.0.0.1 >ci-http.log 2>&1 &
+
+      - name: Start headless Chrome
+        run: |
+          CHROME=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)
+          if [ -z "$CHROME" ]; then
+            echo "no Chrome/Chromium binary found" >&2
+            exit 1
+          fi
+          "$CHROME" --version
+          "$CHROME" --headless=new --no-sandbox --disable-gpu \
+            --remote-debugging-port=9333 \
+            --user-data-dir=/tmp/moon-stage-chrome \
+            --no-first-run --no-default-browser-check \
+            --enable-features=CanvasDrawElement \
+            about:blank >ci-chrome.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:9333/json/version >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Chrome did not open a CDP port" >&2
+          cat ci-chrome.log
+          exit 1
+
+      - name: Browser acceptance
+        run: node e2e/accept.mjs
+
+      - name: Upload browser logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-logs
+          path: |
+            ci-chrome.log
+            ci-http.log

@@ -1,0 +1,232 @@
+///|
+/// W4 demo: one scene, two backends. `mount_any` prefers HTML-in-Canvas and
+/// falls back to the DOM overlay; both execute the same `PaintPlan`, so the
+/// drag code below is backend-agnostic.
+///
+/// Open with `?backend=overlay` to force the fallback on a browser that does
+/// support the canvas API (useful for differential demos and CI on browsers
+/// without the API).
+///
+/// `?selftest=1` drags card0 through scripted pointer events and asserts the
+/// dest rect moved by exactly (40, 25) CSS pixels on whichever backend ran.
+
+///|
+priv struct Demo {
+  mounted : @fb.Mounted
+  /// Event host: the canvas for the canvas backend, the overlay div for the
+  /// fallback backend (both are stacked, so the coordinate space matches).
+  host : @driver.Element
+  mut drag : @core.NodeId?
+  mut grab : @geom.Vec2
+  mut origin_x : Double
+  mut origin_y : Double
+}
+
+///|
+extern "js" fn dispatch_pointer(
+  host : @driver.Element,
+  kind : String,
+  x : Double,
+  y : Double,
+) -> Unit =
+  #| (host, kind, x, y) => {
+  #|   const r = host.getBoundingClientRect()
+  #|   host.dispatchEvent(new PointerEvent(kind, {
+  #|     bubbles: true,
+  #|     composed: true,
+  #|     pointerId: 1,
+  #|     button: 0,
+  #|     buttons: kind === 'pointerup' ? 0 : 1,
+  #|     clientX: r.left + x,
+  #|     clientY: r.top + y,
+  #|   }))
+  #| }
+
+///|
+fn mount_error(err : Error) -> String {
+  match err {
+    @stage.StageError::Context2dUnavailable => "2d context unavailable"
+    _ => "canvas and overlay mount both failed"
+  }
+}
+
+///|
+fn mount_demo(
+  canvas : @driver.HtmlCanvasElement,
+  overlay : @driver.Element,
+  force_overlay : Bool,
+) -> @fb.Mounted raise {
+  if force_overlay {
+    @fb.mount_overlay(canvas~, overlay~)
+  } else {
+    @fb.mount_any(canvas~, overlay~)
+  }
+}
+
+///|
+fn demo_down(demo : Demo, x : Double, y : Double) -> Unit {
+  let p : @geom.Vec2 = { x, y, }
+  match demo.mounted.hit_test(p) {
+    Some(id) =>
+      match demo.mounted.props(id) {
+        Some(props) => {
+          demo.drag = Some(id)
+          demo.grab = p
+          demo.origin_x = props.transform.e
+          demo.origin_y = props.transform.f
+          @driver.console_log("fallback: drag start id=\{id.value}")
+        }
+        None => ()
+      }
+    None => ()
+  }
+}
+
+///|
+fn demo_move(demo : Demo, x : Double, y : Double) -> Unit {
+  match demo.drag {
+    Some(id) =>
+      match demo.mounted.props(id) {
+        Some(props) => {
+          let o = props.transform
+          let moved : @geom.Mat3 = {
+            a: o.a,
+            b: o.b,
+            c: o.c,
+            d: o.d,
+            e: demo.origin_x + (x - demo.grab.x),
+            f: demo.origin_y + (y - demo.grab.y),
+          }
+          let _ = demo.mounted.set_props(id~, props=props.with_transform(moved))
+        }
+        None => ()
+      }
+    None => ()
+  }
+}
+
+///|
+fn demo_up(demo : Demo) -> Unit {
+  match demo.drag {
+    Some(_) => @driver.console_log("fallback: drag end")
+    None => ()
+  }
+  demo.drag = None
+}
+
+///|
+fn run_selftest(demo : Demo) -> Unit {
+  @driver.set_timeout(400, () => {
+    let id : @core.NodeId = { value: 0, }
+    let hit = demo.mounted.hit_test({ x: 60.0, y: 60.0, })
+    let hit_ok = hit is Some(hit_id) && hit_id == id
+    let before = demo.mounted.dest_of(id)
+    dispatch_pointer(demo.host, "pointerdown", 60.0, 60.0)
+    dispatch_pointer(demo.host, "pointermove", 100.0, 85.0)
+    dispatch_pointer(demo.host, "pointerup", 100.0, 85.0)
+    @driver.set_timeout(150, () => {
+      let dpr = demo.mounted.viewport().dpr
+      match (before, demo.mounted.dest_of(id)) {
+        (Some(b), Some(a)) => {
+          let dx = (a.x - b.x) / dpr
+          let dy = (a.y - b.y) / dpr
+          let moved = (dx - 40.0).abs() <= 1.5 && (dy - 25.0).abs() <= 1.5
+          let ok = hit_ok && moved
+          @driver.console_log(
+            "\{if ok { "FALLBACK PASS" } else { "FALLBACK FAIL" }}: backend=\{demo.mounted.backend()} hit=\{hit_ok} dx=\{dx} dy=\{dy}",
+          )
+        }
+        (_, _) => @driver.console_log("FALLBACK FAIL: card0 was not drawn")
+      }
+      @driver.console_log("SELFTEST DONE")
+    })
+  })
+}
+
+///|
+fn main {
+  let doc = @driver.document()
+  guard doc.query_selector("#stage") is Some(stage_el) else {
+    @driver.console_log("fallback: missing #stage")
+    return
+  }
+  guard stage_el.as_html_canvas() is Some(canvas) else {
+    @driver.console_log("fallback: #stage is not a canvas")
+    return
+  }
+  guard doc.query_selector("#overlay") is Some(overlay) else {
+    @driver.console_log("fallback: missing #overlay")
+    return
+  }
+  let force_overlay = @driver.js_string_param("backend") == "overlay"
+  let mounted = mount_demo(canvas, overlay, force_overlay) catch {
+    err => {
+      @driver.console_log("fallback: \{mount_error(err)}")
+      return
+    }
+  }
+  let backend = mounted.backend()
+  overlay.set_style(
+    "display",
+    if backend == "overlay" {
+      "block"
+    } else {
+      "none"
+    },
+  )
+  @driver.console_log("fallback: backend=\{backend}")
+
+  let builder = @core.SceneBuilder::new()
+  let nodes : Array[@core.SceneNode] = []
+  for
+    def in [
+      ("#card0", 40.0, 40.0),
+      ("#card1", 280.0, 120.0),
+      ("#card2", 120.0, 250.0),
+    ] {
+    guard doc.query_selector(def.0) is Some(el) else { continue }
+    let box = el.measure_box()
+    let node = builder.html(
+      @core.HtmlProps::make(
+        size={ width: box[0], height: box[1], },
+        transform=@geom.Mat3::translate(def.1, def.2),
+      ),
+    )
+    guard node.id() is Some(id) else { continue }
+    mounted.bind(id~, element=el)
+    nodes.push(node)
+  }
+  mounted.set_scene(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), nodes),
+  )
+
+  let demo : Demo = {
+    mounted,
+    host: if backend == "overlay" {
+      overlay
+    } else {
+      canvas.as_element()
+    },
+    drag: None,
+    grab: { x: 0.0, y: 0.0, },
+    origin_x: 0.0,
+    origin_y: 0.0,
+  }
+  match mounted.as_canvas() {
+    Some(_) => {
+      canvas.set_onpointerdown((x, y, _button) => demo_down(demo, x, y))
+      canvas.set_onpointermove((x, y) => demo_move(demo, x, y))
+      canvas.set_onpointerup((_x, _y) => demo_up(demo))
+    }
+    None =>
+      overlay.track_pointer(
+        (x, y, _button) => demo_down(demo, x, y),
+        (x, y) => demo_move(demo, x, y),
+        (_x, _y) => demo_up(demo),
+      )
+  }
+  @driver.console_log("fallback: READY backend=\{backend}")
+  if @driver.js_int_param("selftest") == 1 {
+    run_selftest(demo)
+  }
+}

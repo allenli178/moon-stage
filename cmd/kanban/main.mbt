@@ -102,6 +102,10 @@ fn main {
 
   if diff_mode {
     run_diff_mode(board, doc)
+  } else if @driver.js_int_param("sizes") == 1 {
+    run_size_sync(board, doc)
+  } else if @driver.js_int_param("rotate") == 1 {
+    run_rotation(board, doc)
   } else if selftest_mode {
     schedule_selftest(board)
   } else if @driver.js_int_param("hit") == 1 {
@@ -157,6 +161,103 @@ fn run_i6(board : Board, doc : @driver.Document) -> Unit {
       )
       board_log(board, "SELFTEST DONE")
     }
+  })
+}
+
+///|
+/// Layout sync check (`?sizes=1`): shrink card0 through CSS only — no
+/// `set_props` call — and let the per-element ResizeObserver carry the new
+/// border box into the scene. Passes when the props size, the measured DOM
+/// size and the drawn dest rect agree afterwards.
+fn run_size_sync(board : Board, doc : @driver.Document) -> Unit {
+  guard doc.query_selector("#card0") is Some(el) else {
+    board_log(board, "SIZE FAIL: missing #card0")
+    board_log(board, "SELFTEST DONE")
+    return
+  }
+  let id : @core.NodeId = { value: 0, }
+  guard board.stage.props(id) is Some(before) else {
+    board_log(board, "SIZE FAIL: card0 not in scene")
+    board_log(board, "SELFTEST DONE")
+    return
+  }
+  el.set_style("width", "120px")
+  @driver.set_timeout(300, () => {
+    let measured = el.measure_box()
+    match (board.stage.props(id), board.stage.dest_of(id)) {
+      (Some(after), Some(dest)) => {
+        let css_w = dest.width / board.stage.viewport().dpr
+        let changed = (after.size.width - before.size.width).abs() > 10.0
+        let agrees = (after.size.width - measured[0]).abs() <= 1.0 &&
+          (css_w - after.size.width).abs() <= 1.0
+        board_log(
+          board,
+          if changed && agrees {
+            "SIZE PASS: width \{before.size.width} -> \{after.size.width} measured=\{measured[0]} dest_css_w=\{css_w}"
+          } else {
+            "SIZE FAIL: width \{before.size.width} -> \{after.size.width} measured=\{measured[0]} dest_css_w=\{css_w}"
+          },
+        )
+      }
+      (_, _) => board_log(board, "SIZE FAIL: card0 left the scene")
+    }
+    board_log(board, "SELFTEST DONE")
+  })
+}
+
+///|
+/// Rotation check (`?rotate=1`): rotate card0 by 30° about its center through
+/// the scene graph, then verify the full path: browser geometry carries the
+/// rotation, the painted pixels are rotated (AABB corner is transparent), and
+/// hit testing follows the quad instead of the AABB.
+fn run_rotation(board : Board, doc : @driver.Document) -> Unit {
+  guard doc.query_selector("#card0") is Some(el) else {
+    board_log(board, "ROTATE FAIL: missing #card0")
+    board_log(board, "SELFTEST DONE")
+    return
+  }
+  let id : @core.NodeId = { value: 0, }
+  guard board.stage.props(id) is Some(props) else {
+    board_log(board, "ROTATE FAIL: card0 not in scene")
+    board_log(board, "SELFTEST DONE")
+    return
+  }
+  let w = props.size.width
+  let h = props.size.height
+  let angle = 0.5235987755982988
+  let m = @geom.Mat3::translate(30.0 + w / 2.0, 20.0 + h / 2.0)
+    .mul(@geom.Mat3::rotate(angle))
+    .mul(@geom.Mat3::translate(-w / 2.0, -h / 2.0))
+  let _ = board.stage.set_props(id~, props=props.with_transform(m))
+  @driver.set_timeout(250, () => {
+    let dpr = board.stage.viewport().dpr
+    let center : @geom.Vec2 = { x: 30.0 + w / 2.0, y: 20.0 + h / 2.0, }
+    // Inside the AABB, above the rotated top edge: outside the painted card.
+    let above_quad : @geom.Vec2 = { x: 220.0, y: 5.0, }
+    let hit_center = board.stage.hit_test(center) is Some(hit) && hit == id
+    let hit_above = board.stage.hit_test(above_quad) is Some(hit) && hit == id
+    let t = board.canvas.get_element_transform(el)
+    let geometry_rotated = t[1].abs() > 0.1 || t[2].abs() > 0.1
+    let alpha_center = @driver.canvas_alpha_at(
+      board.canvas,
+      center.x * dpr,
+      center.y * dpr,
+    )
+    let alpha_corner = @driver.canvas_alpha_at(
+      board.canvas,
+      above_quad.x * dpr,
+      above_quad.y * dpr,
+    )
+    let ok = hit_center &&
+      !hit_above &&
+      geometry_rotated &&
+      alpha_center > 0 &&
+      alpha_corner == 0
+    board_log(
+      board,
+      "\{if ok { "ROTATE PASS" } else { "ROTATE FAIL" }}: geom_rotated=\{geometry_rotated} hit_center=\{hit_center} aabb_outside_hit=\{hit_above} alpha_center=\{alpha_center} alpha_outside=\{alpha_corner} b=\{t[1]}",
+    )
+    board_log(board, "SELFTEST DONE")
   })
 }
 
@@ -289,6 +390,9 @@ fn wire_interactions(board : Board) -> Unit {
     if board.drag.active {
       let dx = p.x - board.drag.grab.x
       let dy = p.y - board.drag.grab.y
+      // One batched update, one repaint for the whole selection — the old
+      // per-card loop rebuilt and repainted the scene once per selected card.
+      let updates : Array[(@core.NodeId, @core.HtmlProps)] = []
       for item in board.drag.items {
         guard board.stage.props(item.0) is Some(props) else { continue }
         let o = props.transform
@@ -300,11 +404,9 @@ fn wire_interactions(board : Board) -> Unit {
           e: item.1 + dx,
           f: item.2 + dy,
         }
-        let _ = board.stage.set_props(
-          id=item.0,
-          props=props.with_transform(moved),
-        )
+        updates.push((item.0, props.with_transform(moved)))
       }
+      let _ = board.stage.set_props_many(updates)
       if board.drag.items.length() > 0 {
         let head = board.drag.items[0]
         board_log(

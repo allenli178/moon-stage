@@ -175,3 +175,90 @@ test "Scene::size counts drawable elements" {
   )
   assert_eq(scene.size(), 3)
 }
+
+///|
+test "plan_paint: rotated node emits the full matrix, not a stretched AABB" {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(size={ width: 100.0, height: 50.0, }),
+  )
+  let rotate_90 = @geom.Mat3::rotate(1.5707963267948966)
+  let expected = @geom.Mat3::translate(10.0, 20.0).mul(rotate_90)
+  let scene = @core.Scene::new(root=@core.SceneBuilder::group(expected, [card]))
+  let plan = scene.plan_paint({
+    size: { width: 400.0, height: 300.0, },
+    dpr: 2.0,
+  })
+  assert_eq(plan.ops.length(), 1)
+  match plan.ops[0] {
+    @core.DrawElementTransformed(m~, size~, ..) => {
+      assert_true(m.approx_eq(expected))
+      assert_eq(size.width, 100.0)
+      assert_eq(size.height, 50.0)
+    }
+    _ => fail("expected DrawElementTransformed for a rotated node")
+  }
+  assert_eq(plan.hit_stack.length(), 1)
+}
+
+///|
+test "Scene::replace_props_many applies a batch and ignores unknown ids" {
+  let builder = @core.SceneBuilder::new()
+  let a = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let b = builder.html(
+    @core.HtmlProps::make(size={ width: 20.0, height: 10.0, }),
+  )
+  guard a.id() is Some(a_id) else { fail("a has an id") }
+  guard b.id() is Some(b_id) else { fail("b has an id") }
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), [a, b]),
+  )
+  let moved = @core.HtmlProps::make(
+    size={ width: 10.0, height: 10.0, },
+    transform=@geom.Mat3::translate(7.0, 8.0),
+  )
+  let applied = scene.replace_props_many([
+    (a_id, moved),
+    (
+      b_id,
+      @core.HtmlProps::make(
+        size={ width: 20.0, height: 10.0, },
+        transform=@geom.Mat3::translate(9.0, 0.0),
+      ),
+    ),
+    ({ value: 99, }, moved),
+  ])
+  assert_eq(applied, 2)
+  assert_true(scene.props(a_id).unwrap().transform.e == 7.0)
+  assert_true(scene.props(b_id).unwrap().transform.e == 9.0)
+  assert_true(scene.props({ value: 99, }) is None)
+}
+
+///|
+test "replace_props z re-sorts paint order through the override table" {
+  let builder = @core.SceneBuilder::new()
+  let low = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }),
+  )
+  let high = builder.html(
+    @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }, z=1.0),
+  )
+  guard low.id() is Some(low_id) else { fail("low has an id") }
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), [low, high]),
+  )
+  let viewport : @core.Viewport = {
+    size: { width: 100.0, height: 100.0, },
+    dpr: 1.0,
+  }
+  let before = scene.plan_paint(viewport).draw_order()
+  assert_eq(before[0].value, 0)
+  // Raising `low` above `high` must reorder the next plan.
+  let raised = @core.HtmlProps::make(size={ width: 10.0, height: 10.0, }, z=2.0)
+  assert_true(scene.replace_props(low_id, raised))
+  let after = scene.plan_paint(viewport).draw_order()
+  assert_eq(after[0].value, 1)
+  assert_eq(after[1].value, 0)
+}

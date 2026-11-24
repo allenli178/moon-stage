@@ -27,13 +27,24 @@ pub struct Stage {
   priv mut scene : @core.Scene
   priv mut viewport : @core.Viewport
   /// Device-pixel dest rects of the last executed plan, keyed by NodeId
-  /// value — the local hit-test model.
+  /// value — the local_pt hit-test model.
   priv mut dests : Map[Int32, @geom.Rect]
+  /// Full transform + local_pt size of rotated/skewed nodes from the last plan
+  /// (CSS space). Hit testing inverse-maps the point into element space, so a
+  /// rotated card is hit as the quad that was actually painted.
+  priv mut transforms : Map[Int32, (@geom.Mat3, @geom.Size)]
   /// Front-most first ids of the last executed plan.
   priv mut hit_stack : Array[@core.NodeId]
   /// Runner chrome drawn after elements each frame (rubber-band selection),
   /// in CSS pixels.
   priv mut overlay_rect : @geom.Rect?
+  /// Canvas box observer (grid size + dpr); kept so `unmount` can disconnect.
+  priv mut canvas_ro : @driver.ResizeObserverHandle?
+  /// Shared border-box observer for bound elements; a reflow re-sizes the
+  /// scene without the caller touching `props`.
+  priv mut sizes_ro : @driver.ElementSizeObserver?
+  /// Coalesces a burst of size callbacks into one repaint.
+  priv mut size_repaint_pending : Bool
 }
 
 ///|
@@ -61,15 +72,82 @@ pub fn Stage::mount(canvas : @driver.HtmlCanvasElement) -> Stage raise {
     ),
     viewport: { size: { width: box[0], height: box[1], }, dpr: 1.0, },
     dests,
+    transforms: Map([]),
     hit_stack: [],
     overlay_rect: None,
+    canvas_ro: None,
+    sizes_ro: None,
+    size_repaint_pending: false,
   }
   canvas.set_onpaint(() => stage.repaint())
-  let _ = @driver.observe_device_pixels(canvas, (w_dev, h_dev) => {
+  let canvas_ro = @driver.observe_device_pixels(canvas, (w_dev, h_dev) => {
     canvas.set_grid_size(w_dev.to_int(), h_dev.to_int())
     stage.sync_viewport()
   })
+  stage.canvas_ro = Some(canvas_ro)
+  let sizes_ro = @driver.observe_element_sizes((id_value, w, h) => {
+    stage.on_element_size(id_value, w, h)
+  })
+  stage.sizes_ro = Some(sizes_ro)
   stage
+}
+
+///|
+/// Stops the observers and the paint handler. Call before dropping a stage
+/// (route change, hot reload) so the canvas and its observer targets are not
+/// retained by live callbacks.
+pub fn Stage::unmount(self : Self) -> Unit {
+  self.canvas.set_onpaint(() => ())
+  match self.canvas_ro {
+    Some(ro) => ro.disconnect()
+    None => ()
+  }
+  match self.sizes_ro {
+    Some(ro) => ro.disconnect()
+    None => ()
+  }
+}
+
+///|
+/// A bound element's border box changed: write the new size into the scene
+/// and coalesce repaints. Ignored for ids that are not in the current scene
+/// (bind can happen before `set_scene`, and observers fire once on observe).
+fn Stage::on_element_size(
+  self : Self,
+  id_value : Int32,
+  w : Double,
+  h : Double,
+) -> Unit {
+  let id : @core.NodeId = { value: id_value, }
+  guard self.scene.props(id) is Some(props) else { return }
+  if (props.size.width - w).abs() <= 0.5 && (props.size.height - h).abs() <= 0.5 {
+    return
+  }
+  let resized : @core.HtmlProps = {
+    size: { width: w, height: h, },
+    transform: props.transform,
+    z: props.z,
+    clip: props.clip,
+    preserve_hit_order: props.preserve_hit_order,
+  }
+  if self.scene.replace_props(id, resized) {
+    self.schedule_size_repaint()
+  }
+}
+
+///|
+/// One repaint per ResizeObserver burst (a window resize can reflow every
+/// card at once; repainting per entry would be quadratic).
+fn Stage::schedule_size_repaint(self : Self) -> Unit {
+  if self.size_repaint_pending {
+    return
+  }
+  self.size_repaint_pending = true
+  @driver.set_timeout(0, () => {
+    self.size_repaint_pending = false
+    self.repaint()
+    self.canvas.request_paint()
+  })
 }
 
 ///|
@@ -90,6 +168,8 @@ fn Stage::repaint(self : Self) -> Unit {
   let plan = self.scene.plan_paint(self.viewport)
   self.ctx.reset()
   let dests : Map[Int32, @geom.Rect] = Map([])
+  let transforms : Map[Int32, (@geom.Mat3, @geom.Size)] = Map([])
+  let dpr = self.viewport.dpr
   for op in plan.ops {
     match op {
       @core.DrawElement(id~, dest~, src=_, preserve_geometry~) => {
@@ -103,6 +183,35 @@ fn Stage::repaint(self : Self) -> Unit {
           preserve_geometry,
         )
         dests[id.value] = dest
+      }
+      @core.DrawElementTransformed(id~, m~, size~, preserve_geometry~) => {
+        guard self.elements.get(id.value) is Some(el) else { continue }
+        // Draw in element space under the scene matrix (scaled to the
+        // canvas grid), then restore identity for the next op / chrome.
+        self.ctx.set_transform(
+          m.a * dpr,
+          m.b * dpr,
+          m.c * dpr,
+          m.d * dpr,
+          m.e * dpr,
+          m.f * dpr,
+        )
+        self.ctx.draw_element_image_sized_opts(
+          el,
+          0.0,
+          0.0,
+          size.width,
+          size.height,
+          preserve_geometry,
+        )
+        self.ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        dests[id.value] = @geom.Rect::border_box(
+            origin={ x: 0.0, y: 0.0, },
+            size~,
+          )
+          .transform_aabb(m)
+          .scaled_by(dpr)
+        transforms[id.value] = (m, size)
       }
       @core.UpdateGeometry(id~, transform~, clip~, preserve_hit_order~) => {
         guard self.elements.get(id.value) is Some(el) else { continue }
@@ -123,6 +232,7 @@ fn Stage::repaint(self : Self) -> Unit {
     }
   }
   self.dests = dests
+  self.transforms = transforms
   self.hit_stack = plan.hit_stack
   match self.overlay_rect {
     Some(r) => {
@@ -141,13 +251,23 @@ fn Stage::repaint(self : Self) -> Unit {
 ///|
 /// Registers the DOM element backing `id`. The element must be a `drawable`
 /// canvas descendant; drawing it before its first snapshot raises in the
-/// browser, so bind before the first paint.
+/// browser, so bind before the first paint. Binds also tag the element with
+/// `data-ms-node` and start observing its border box, so later reflow keeps
+/// the scene size in sync.
 pub fn Stage::bind(
   self : Self,
   id~ : @core.NodeId,
   element~ : @driver.Element,
 ) -> Unit {
   self.elements[id.value] = element
+  // Tag + observe so layout changes (text wrap, responsive rules, inputs
+  // that grow) keep `props.size` — and therefore the dest rect and hit box —
+  // in sync without the caller rebuilding the scene.
+  element.set_attribute("data-ms-node", id.value.to_string())
+  match self.sizes_ro {
+    Some(ro) => ro.observe(element)
+    None => ()
+  }
 }
 
 ///|
@@ -179,13 +299,28 @@ pub fn Stage::set_props(
 }
 
 ///|
+/// Replaces several nodes' props with ONE repaint (group drag, multi-select,
+/// batched layout fixes). Returns how many ids were present in the scene.
+pub fn Stage::set_props_many(
+  self : Self,
+  updates : Array[(@core.NodeId, @core.HtmlProps)],
+) -> Int32 {
+  let applied = self.scene.replace_props_many(updates)
+  if applied > 0 {
+    self.repaint()
+    self.canvas.request_paint()
+  }
+  applied
+}
+
+///|
 /// Current props of `id` — read transforms during interaction.
 pub fn Stage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
   self.scene.props(id)
 }
 
 ///|
-/// Front-most element at a CSS-pixel canvas point, using the local model of
+/// Front-most element at a CSS-pixel canvas point, using the local_pt model of
 /// the last executed plan (reverse paint order + dest-rect containment in
 /// device pixels). Matches the browser's auto-geometry hit stack for our
 /// draw order; `preserve_hit_order` subtleties are modeled in W3.
@@ -194,9 +329,26 @@ pub fn Stage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
   let x = css.x * dpr
   let y = css.y * dpr
   for id in self.hit_stack {
-    guard self.dests.get(id.value) is Some(dest) else { continue }
-    if dest.contains_point({ x, y, }) {
-      return Some(id)
+    match self.transforms.get(id.value) {
+      Some((m, size)) =>
+        // Rotated/skewed: test the quad, not its AABB.
+        match m.inverse() {
+          Some(inv) => {
+            let local_pt = inv.apply(css)
+            if local_pt.x >= 0.0 &&
+              local_pt.x <= size.width &&
+              local_pt.y >= 0.0 &&
+              local_pt.y <= size.height {
+              return Some(id)
+            }
+          }
+          None => ()
+        }
+      None =>
+        match self.dests.get(id.value) {
+          Some(dest) => if dest.contains_point({ x, y, }) { return Some(id) }
+          None => ()
+        }
     }
   }
   None
@@ -205,7 +357,8 @@ pub fn Stage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
 ///|
 /// Device-pixel dest rect of `id` from the last executed plan (`None` when
 /// the element was not drawn). Callers divide by `viewport().dpr` for CSS
-/// pixels — e.g. browser-vs-model geometry comparisons.
+/// pixels — e.g. browser-vs-model geometry comparisons. For rotated/skewed
+/// nodes this is the AABB of the painted quad; use `hit_test` for exactness.
 pub fn Stage::dest_of(self : Self, id : @core.NodeId) -> @geom.Rect? {
   self.dests.get(id.value)
 }

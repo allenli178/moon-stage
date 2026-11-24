@@ -5,13 +5,35 @@ import {
   "allenli178/moon-stage/core",
   "allenli178/moon-stage/driver",
   "allenli178/moon-stage/geom",
+  "allenli178/moon-stage/stage",
 }
 
 // Values
+pub fn mount_any(canvas~ : @driver.HtmlCanvasElement, overlay~ : @driver.Element) -> Mounted raise
+
+pub fn mount_overlay(canvas~ : @driver.HtmlCanvasElement, overlay~ : @driver.Element) -> Mounted raise
 
 // Errors
 
 // Types and methods
+pub enum Mounted {
+  Canvas(@stage.Stage)
+  Overlay(OverlayStage)
+}
+pub fn Mounted::as_canvas(Self) -> @stage.Stage?
+pub fn Mounted::as_overlay(Self) -> OverlayStage?
+pub fn Mounted::backend(Self) -> String
+pub fn Mounted::bind(Self, id~ : @core.NodeId, element~ : @driver.Element) -> Unit
+pub fn Mounted::dest_of(Self, @core.NodeId) -> @geom.Rect?
+pub fn Mounted::hit_test(Self, @geom.Vec2) -> @core.NodeId?
+pub fn Mounted::props(Self, @core.NodeId) -> @core.HtmlProps?
+pub fn Mounted::set_overlay_rect(Self, rect~ : @geom.Rect?) -> Unit
+pub fn Mounted::set_props(Self, id~ : @core.NodeId, props~ : @core.HtmlProps) -> Bool
+pub fn Mounted::set_props_many(Self, Array[(@core.NodeId, @core.HtmlProps)]) -> Int32
+pub fn Mounted::set_scene(Self, root~ : @core.SceneNode) -> Unit
+pub fn Mounted::unmount(Self) -> Unit
+pub fn Mounted::viewport(Self) -> @core.Viewport
+
 pub struct OverlayStage {
   // private fields
 }
@@ -23,8 +45,11 @@ pub fn OverlayStage::mount(canvas~ : @driver.HtmlCanvasElement, overlay~ : @driv
 pub fn OverlayStage::props(Self, @core.NodeId) -> @core.HtmlProps?
 pub fn OverlayStage::set_overlay_rect(Self, rect~ : @geom.Rect?) -> Unit
 pub fn OverlayStage::set_props(Self, id~ : @core.NodeId, props~ : @core.HtmlProps) -> Bool
+pub fn OverlayStage::set_props_many(Self, Array[(@core.NodeId, @core.HtmlProps)]) -> Int32
 pub fn OverlayStage::set_scene(Self, root~ : @core.SceneNode) -> Unit
 pub fn OverlayStage::sync_viewport(Self) -> Unit
+pub fn OverlayStage::unmount(Self) -> Unit
+pub fn OverlayStage::viewport(Self) -> @core.Viewport
 
 // Type aliases
 

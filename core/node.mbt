@@ -14,6 +14,7 @@ pub(all) struct NodeId {
 pub(all) struct HtmlProps {
   /// Element border-box size in CSS pixels; required to derive the
   /// `canvasTransform` (property tests I4/I5) and destination rects.
+  /// `Stage::bind` observes the element and refreshes this on reflow.
   size : @geom.Size
   /// Element-local transform (CSS pixel space), applied after the
   /// accumulated group transform: `m = acc.mul(transform)`. Dragging and

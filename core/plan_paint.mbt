@@ -1,8 +1,12 @@
 ///|
 /// Paint/hit order key of a node: explicit `z` for leaves, 0 for groups.
-fn node_z(node : SceneNode) -> Double {
+fn node_z(node : SceneNode, overrides : Map[Int32, HtmlProps]) -> Double {
   match node {
-    Html(id=_, props~) => props.z
+    Html(id~, props~) =>
+      match overrides.get(id.value) {
+        Some(overridden) => overridden.z
+        None => props.z
+      }
     Group(..) => 0.0
   }
 }
@@ -10,10 +14,13 @@ fn node_z(node : SceneNode) -> Double {
 ///|
 /// Stable z-order: ascending `z`, ties keep document order. `Array::sort_by`
 /// is unstable, so the child index is folded into the comparison key.
-fn z_sorted(children : Array[SceneNode]) -> Array[SceneNode] {
+fn z_sorted(
+  children : Array[SceneNode],
+  overrides : Map[Int32, HtmlProps],
+) -> Array[SceneNode] {
   let keyed : Array[(Double, Int32, SceneNode)] = []
   for i, child in children {
-    keyed.push((node_z(child), i, child))
+    keyed.push((node_z(child, overrides), i, child))
   }
   keyed.sort_by((a, b) => {
     let c = a.0.compare(b.0)
@@ -50,11 +57,16 @@ fn flatten(
   dpr : Double,
   all_dirty : Bool,
   node_dirty : Map[Int32, Unit],
+  overrides : Map[Int32, HtmlProps],
   ops : Array[PlanOp],
   draw_order : Array[NodeId],
 ) -> Unit {
   match node {
     Html(id~, props~) => {
+      let props = match overrides.get(id.value) {
+        Some(overridden) => overridden
+        None => props
+      }
       let m = acc.mul(props.transform)
       let border = @geom.Rect::border_box(
         origin={ x: 0.0, y: 0.0, },
@@ -71,20 +83,35 @@ fn flatten(
           ),
         )
       }
-      ops.push(
-        DrawElement(
-          id~,
-          dest=border.transform_aabb(m).scaled_by(dpr),
-          src=None,
-          preserve_geometry=props.preserve_hit_order,
-        ),
-      )
+      if m.is_axis_aligned() {
+        ops.push(
+          DrawElement(
+            id~,
+            dest=border.transform_aabb(m).scaled_by(dpr),
+            src=None,
+            preserve_geometry=props.preserve_hit_order,
+          ),
+        )
+      } else {
+        // Rotation/shear: the AABB would stretch the snapshot, so hand the
+        // full matrix to the renderer and draw in the element's own space.
+        ops.push(
+          DrawElementTransformed(
+            id~,
+            m~,
+            size=props.size,
+            preserve_geometry=props.preserve_hit_order,
+          ),
+        )
+      }
       draw_order.push(id)
     }
     Group(m~, children~) => {
       let child_acc = acc.mul(m)
-      for child in z_sorted(children) {
-        flatten(child, child_acc, dpr, all_dirty, node_dirty, ops, draw_order)
+      for child in z_sorted(children, overrides) {
+        flatten(
+          child, child_acc, dpr, all_dirty, node_dirty, overrides, ops, draw_order,
+        )
       }
     }
   }
@@ -107,6 +134,7 @@ pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
     viewport.dpr,
     self.all_dirty,
     self.node_dirty,
+    self.props_override,
     ops,
     draw_order,
   )

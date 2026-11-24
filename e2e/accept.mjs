@@ -1,0 +1,244 @@
+// Headless acceptance suite for moon-stage demos.
+//
+// Requires a Chrome/Edge already listening on CDP_PORT (started with
+// --remote-debugging-port=...) and the repo served over http (BASE_URL).
+//
+//   python3 -m http.server 8765 --bind 127.0.0.1 &
+//   google-chrome --headless=new --remote-debugging-port=9333 about:blank &
+//   node e2e/accept.mjs
+//
+// Checks the canvas path when HTML-in-Canvas is available and always checks
+// the DOM-overlay fallback, so CI stays meaningful on browsers without the
+// API. Set REQUIRE_CANVAS=1 to fail instead of skipping when it is missing.
+
+const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:8765'
+const port = process.env.CDP_PORT ?? '9333'
+const requireCanvas = process.env.REQUIRE_CANVAS === '1'
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
+const page = list.find((t) => t.type === 'page')
+if (!page) {
+  console.error('accept: no page target on CDP port ' + port)
+  process.exit(2)
+}
+
+const ws = new WebSocket(page.webSocketDebuggerUrl)
+let nextId = 0
+const pending = new Map()
+const send = (method, params = {}) =>
+  new Promise((resolve, reject) => {
+    const id = ++nextId
+    pending.set(id, { resolve, reject })
+    ws.send(JSON.stringify({ id, method, params }))
+  })
+ws.onmessage = (ev) => {
+  const msg = JSON.parse(ev.data)
+  if (msg.id && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id)
+    pending.delete(msg.id)
+    msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result)
+  }
+}
+await new Promise((res, rej) => {
+  ws.onopen = res
+  ws.onerror = () => rej(new Error('accept: CDP websocket failed'))
+})
+await send('Page.enable')
+await send('Runtime.enable')
+let injectedScriptId = null
+if (process.env.SIMULATE_NO_CANVAS === '1') {
+  // Exercise the auto-fallback path on a browser that does support the API.
+  const injected = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source:
+      "try { delete HTMLCanvasElement.prototype.requestPaint; delete HTMLCanvasElement.prototype.updateElementGeometry; delete CanvasRenderingContext2D.prototype.drawElementImage } catch {}",
+  })
+  injectedScriptId = injected.identifier
+  console.log('simulating: HTML-in-Canvas disabled')
+}
+await send('Emulation.setDeviceMetricsOverride', {
+  width: 1000,
+  height: 900,
+  deviceScaleFactor: 1,
+  mobile: false,
+})
+
+const evalJs = async (expression) => {
+  const result = await send('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  })
+  if (result.exceptionDetails) {
+    throw new Error(result.exceptionDetails.text ?? 'evaluate failed')
+  }
+  return result.result.value
+}
+
+const pageText = () =>
+  evalJs(
+    "((document.getElementById('probe')?.textContent ?? '') + ' | ' + (document.getElementById('status')?.textContent ?? ''))",
+  )
+
+const navigate = async (url, settle = 700) => {
+  await send('Page.navigate', { url })
+  await sleep(settle)
+}
+
+const waitFor = async (markers, timeout = 8000) => {
+  const deadline = Date.now() + timeout
+  let last = ''
+  while (Date.now() < deadline) {
+    last = await pageText()
+    if (markers.every((m) => last.includes(m))) return last
+    await sleep(200)
+  }
+  throw new Error(
+    `timeout waiting for [${markers.join(', ')}]; tail="${last.slice(-360)}"`,
+  )
+}
+
+const rectOf = (selector) =>
+  evalJs(
+    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height } })()`,
+  )
+
+const mouse = async (type, x, y) => {
+  await send('Input.dispatchMouseEvent', {
+    type,
+    x,
+    y,
+    button: 'left',
+    buttons: type === 'mouseReleased' ? 0 : 1,
+    clickCount: type === 'mouseMoved' ? 0 : 1,
+    pointerType: 'mouse',
+  })
+  await sleep(80)
+}
+
+const dragBy = async (x, y, dx, dy) => {
+  await mouse('mouseMoved', x, y)
+  await mouse('mousePressed', x, y)
+  await mouse('mouseMoved', x + dx, y + dy)
+  await mouse('mouseReleased', x + dx, y + dy)
+}
+
+const results = []
+const check = async (name, fn) => {
+  try {
+    const detail = await fn()
+    results.push({ name, status: 'PASS', detail })
+    console.log(`PASS  ${name}${detail ? ' — ' + detail : ''}`)
+  } catch (err) {
+    results.push({ name, status: 'FAIL', detail: err.message })
+    console.log(`FAIL  ${name} — ${err.message}`)
+  }
+}
+const skip = (name, why) => {
+  results.push({ name, status: 'SKIP', detail: why })
+  console.log(`SKIP  ${name} — ${why}`)
+}
+
+await navigate(`${BASE}/cmd/kanban/index.html`)
+const supportsCanvas = await evalJs(
+  "(() => { try { const c = document.createElement('canvas'); const ctx = c.getContext('2d'); return typeof c.requestPaint === 'function' && typeof ctx?.drawElementImage === 'function' } catch { return false } })()",
+)
+console.log(`canvas backend: ${supportsCanvas ? 'available' : 'unavailable'}`)
+
+if (!supportsCanvas && requireCanvas) {
+  console.error('accept: HTML-in-Canvas unavailable and REQUIRE_CANVAS=1')
+  process.exit(1)
+}
+
+const canvasChecks = [
+      [
+        'kanban selftest (I4/I5)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?selftest=1`, 900)
+          await waitFor(['i4=8/8', 'i5=PASS', 'SELFTEST DONE'])
+          return 'i4=8/8 i5=PASS'
+        },
+      ],
+      [
+        'kanban differential (canvas vs overlay)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?diff=1`, 900)
+          await waitFor(['diff after-drag: pass=4 fail=0', 'diff: DONE'])
+          return 'pass=4 fail=0 before/after drag'
+        },
+      ],
+      [
+        'kanban size sync (I7)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?sizes=1`, 900)
+          await waitFor(['SIZE PASS', 'SELFTEST DONE'])
+          return 'props/dest/measured agree'
+        },
+      ],
+      [
+        'kanban rotation (I8)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?rotate=1`, 900)
+          await waitFor(['ROTATE PASS', 'SELFTEST DONE'])
+          return 'geometry, pixels, quad hit'
+        },
+      ],
+      [
+        'kanban trusted pierce + coords (I6)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?hit=1`, 900)
+          const r = await rectOf('#card6')
+          if (!r) throw new Error('missing #card6')
+          await mouse('mousePressed', r.x + r.w / 2, r.y + r.h / 2)
+          await mouse('mouseReleased', r.x + r.w / 2, r.y + r.h / 2)
+          await waitFor(['I6-COORD PASS', 'I6 PASS'])
+          return 'target=input, coords inside card'
+        },
+      ],
+      [
+        'drag demo trusted drag',
+        async () => {
+          await navigate(`${BASE}/cmd/drag/index.html`, 900)
+          const r = await rectOf('#stage')
+          if (!r) throw new Error('missing #stage')
+          await dragBy(r.x + 60, r.y + 60, 40, 25)
+          await waitFor(['drag start id=0', 'to (80,65)'])
+          return 'origin (40,40) -> (80,65)'
+        },
+      ],
+]
+if (supportsCanvas) {
+  for (const [name, fn] of canvasChecks) await check(name, fn)
+} else {
+  for (const [name] of canvasChecks) skip(name, 'HTML-in-Canvas unavailable')
+}
+
+await check('fallback auto backend', async () => {
+  await navigate(`${BASE}/cmd/fallback/index.html?selftest=1`, 900)
+  await waitFor(['FALLBACK PASS', 'SELFTEST DONE'])
+  const text = await pageText()
+  const backend = /backend=(\w+)/.exec(text)?.[1] ?? '?'
+  return `mount_any picked ${backend}`
+})
+
+await check('fallback forced overlay + trusted drag', async () => {
+  await navigate(`${BASE}/cmd/fallback/index.html?backend=overlay`, 900)
+  const r = await rectOf('#stage')
+  if (!r) throw new Error('missing #stage')
+  await dragBy(r.x + 60, r.y + 60, 40, 25)
+  await waitFor(['backend=overlay', 'fallback: drag start id=0'])
+  return 'overlay host drag'
+})
+
+if (injectedScriptId) {
+  await send('Page.removeScriptToEvaluateOnNewDocument', {
+    identifier: injectedScriptId,
+  })
+}
+ws.close()
+const failed = results.filter((r) => r.status === 'FAIL')
+const skipped = results.filter((r) => r.status === 'SKIP')
+console.log(
+  `\naccept: ${results.length - failed.length - skipped.length} passed, ${failed.length} failed, ${skipped.length} skipped`,
+)
+process.exit(failed.length === 0 ? 0 : 1)

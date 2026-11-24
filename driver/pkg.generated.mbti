@@ -2,6 +2,8 @@
 package "allenli178/moon-stage/driver"
 
 // Values
+pub fn canvas_alpha_at(HtmlCanvasElement, Double, Double) -> Int32
+
 pub fn console_log(String) -> Unit
 
 pub fn document() -> Document
@@ -14,7 +16,11 @@ pub fn glass_ready() -> Bool
 
 pub fn js_int_param(String) -> Int32
 
+pub fn js_string_param(String) -> String
+
 pub fn observe_device_pixels(HtmlCanvasElement, (Double, Double) -> Unit) -> ResizeObserverHandle
+
+pub fn observe_element_sizes((Int32, Double, Double) -> Unit) -> ElementSizeObserver
 
 pub fn perf_now() -> Double
 
@@ -38,6 +44,7 @@ pub fn CanvasRenderingContext2D::reset(Self) -> Unit
 pub fn CanvasRenderingContext2D::set_fill_style(Self, String) -> Unit
 pub fn CanvasRenderingContext2D::set_line_width(Self, Double) -> Unit
 pub fn CanvasRenderingContext2D::set_stroke_style(Self, String) -> Unit
+pub fn CanvasRenderingContext2D::set_transform(Self, Double, Double, Double, Double, Double, Double) -> Unit
 pub fn CanvasRenderingContext2D::stroke_rect(Self, Double, Double, Double, Double) -> Unit
 
 pub type Document
@@ -58,9 +65,14 @@ pub fn Element::set_onpointerdown_log(Self, (String) -> Unit) -> Unit
 pub fn Element::set_style(Self, String, String) -> Unit
 pub fn Element::set_text_content(Self, String) -> Unit
 pub fn Element::toggle_class(Self, String, Bool) -> Unit
+pub fn Element::track_pointer(Self, (Double, Double, Int32) -> Unit, (Double, Double) -> Unit, (Double, Double) -> Unit) -> Unit
 
 pub type ElementImage
 pub fn ElementImage::close(Self) -> Unit
+
+pub type ElementSizeObserver
+pub fn ElementSizeObserver::disconnect(Self) -> Unit
+pub fn ElementSizeObserver::observe(Self, Element) -> Unit
 
 pub type HtmlCanvasElement
 pub fn HtmlCanvasElement::append_child(Self, Element) -> Unit

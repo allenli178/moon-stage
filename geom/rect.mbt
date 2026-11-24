@@ -38,8 +38,9 @@ pub fn Rect::approx_eq(
 }
 
 ///|
-/// Axis-aligned bounding box of `self` transformed by `m`. Covers rotated
-/// groups, whose `drawElementImage` destination is axis-aligned.
+/// Axis-aligned bounding box of `self` transformed by `m`. Used for the
+/// axis-aligned fast path and for `dest_of` queries; rotated nodes are drawn
+/// through `DrawElementTransformed` and hit-tested as quads.
 pub fn Rect::transform_aabb(self : Self, m : Mat3) -> Rect {
   let p00 = m.apply({ x: self.x, y: self.y, })
   let p10 = m.apply({ x: self.x + self.width, y: self.y, })
