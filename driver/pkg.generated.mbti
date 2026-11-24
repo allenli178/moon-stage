@@ -99,6 +99,7 @@ pub fn HtmlCanvasElement::set_onpointerdown_capture_probe(Self, (String, Double,
 pub fn HtmlCanvasElement::set_onpointermove(Self, (Double, Double) -> Unit) -> Unit
 pub fn HtmlCanvasElement::set_onpointerup(Self, (Double, Double) -> Unit) -> Unit
 pub fn HtmlCanvasElement::set_onwheel(Self, (Double, Double, Double) -> Unit) -> Unit
+pub fn HtmlCanvasElement::suppress_context_menu(Self) -> Unit
 pub fn HtmlCanvasElement::update_element_geometry(Self, Element, FixedArray[Double], FixedArray[Double], Bool) -> Unit
 
 pub type ResizeObserverHandle

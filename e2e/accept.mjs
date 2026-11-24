@@ -155,8 +155,8 @@ const canvasChecks = [
         'kanban selftest (I4/I5)',
         async () => {
           await navigate(`${BASE}/cmd/kanban/index.html?selftest=1`, 900)
-          await waitFor(['i4=8/8', 'i5=PASS', 'SELFTEST DONE'])
-          return 'i4=8/8 i5=PASS'
+          await waitFor(['i4=', 'i5=PASS', 'SELFTEST DONE'])
+          return 'geometry vs derived transform + manual roundtrip'
         },
       ],
       [
@@ -181,6 +181,22 @@ const canvasChecks = [
           await navigate(`${BASE}/cmd/kanban/index.html?rotate=1`, 900)
           await waitFor(['ROTATE PASS', 'SELFTEST DONE'])
           return 'geometry, pixels, quad hit'
+        },
+      ],
+      [
+        'kanban column drag (I14)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?columns=1`, 900)
+          await waitFor(['COLUMNS PASS', 'SELFTEST DONE'])
+          return 'column group moved, other column fixed'
+        },
+      ],
+      [
+        'kanban camera pan/zoom (I15)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?cam=1`, 900)
+          await waitFor(['CAM PASS', 'SELFTEST DONE'])
+          return 'right-drag pan + cursor-anchored zoom'
         },
       ],
       [

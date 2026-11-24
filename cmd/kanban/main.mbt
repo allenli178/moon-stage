@@ -5,8 +5,10 @@
 ///
 /// Interactions:
 /// - pointer down on a card: drag (group drag when the card is selected);
+/// - pointer down on a column header: move the whole column group;
 /// - pointer down on empty canvas: rubber-band multi-select (runner chrome);
-/// - wheel over a card: scale;
+/// - right-button drag: pan the board camera;
+/// - wheel over a card: scale it; wheel over empty canvas: zoom at the cursor;
 /// - selection highlight toggles a CSS class on the real elements — the
 ///   browser invalidates their snapshots and fires `paint` by itself, which
 ///   is the a11y story of HTML-in-Canvas working end to end.
@@ -19,6 +21,8 @@
 /// - `?diff=1` — differential mode: the same scene executes in BOTH
 ///   backends (canvas snapshots + DOM overlay fallback); card positions
 ///   must agree per element after a drag.
+/// - `?columns=1` — drag a column header and check the named group moves.
+/// - `?cam=1` — right-drag pan plus cursor-anchored wheel zoom.
 
 ///|
 priv struct DragState {
@@ -49,6 +53,21 @@ priv struct Board {
   mut selected : Array[@core.NodeId]
   drag : DragState
   band : BandState
+  /// Column header id -> (column group id, base transform).
+  columns : Map[Int32, (@core.NodeId, @geom.Mat3)]
+  /// Live transform of each column group, keyed by header id.
+  col_xf : Map[Int32, @geom.Mat3]
+  /// Header ids are not band-selectable and never move as loose cards.
+  handles : Map[Int32, Unit]
+  mut column_handle : @core.NodeId?
+  mut column_gid : @core.NodeId?
+  mut column_grab : @geom.Vec2
+  mut column_base : @geom.Mat3
+  /// Camera state for right-drag panning and empty-space zoom.
+  mut zoom : Double
+  mut panning : Bool
+  mut pan_grab : @geom.Vec2
+  mut camera_start : @geom.Mat3
 }
 
 ///|
@@ -82,6 +101,126 @@ fn board_log(board : Board, message : String) -> Unit {
 }
 
 ///|
+extern "js" fn dispatch_pointer(
+  host : @driver.HtmlCanvasElement,
+  kind : String,
+  x : Double,
+  y : Double,
+  button : Int32,
+) -> Unit =
+  #| (host, kind, x, y, button) => {
+  #|   const r = host.getBoundingClientRect()
+  #|   host.dispatchEvent(new PointerEvent(kind, {
+  #|     bubbles: true,
+  #|     pointerId: 1,
+  #|     button,
+  #|     buttons: kind === 'pointerup' ? 0 : (button === 2 ? 2 : 1),
+  #|     clientX: r.left + x,
+  #|     clientY: r.top + y,
+  #|   }))
+  #| }
+
+///|
+extern "js" fn dispatch_wheel(
+  host : @driver.HtmlCanvasElement,
+  x : Double,
+  y : Double,
+  delta_y : Double,
+) -> Unit =
+  #| (host, x, y, deltaY) => {
+  #|   const r = host.getBoundingClientRect()
+  #|   host.dispatchEvent(new WheelEvent('wheel', {
+  #|     bubbles: true,
+  #|     cancelable: true,
+  #|     deltaY,
+  #|     clientX: r.left + x,
+  #|     clientY: r.top + y,
+  #|   }))
+  #| }
+
+///|
+/// `?columns=1`: drag the todo column header by (40,25). Cards 0 and 2 must
+/// follow the group; card 3 (next column) must not move.
+fn run_columns_selftest(board : Board) -> Unit {
+  @driver.set_timeout(300, () => {
+    let c0 : @core.NodeId = { value: 0, }
+    let c2 : @core.NodeId = { value: 2, }
+    let c3 : @core.NodeId = { value: 3, }
+    guard board.stage.dest_of(c0) is Some(b0) else {
+      board_log(board, "COLUMNS FAIL: card0 was not drawn")
+      board_log(board, "SELFTEST DONE")
+      return
+    }
+    let b2 = board.stage.dest_of(c2).unwrap()
+    let b3 = board.stage.dest_of(c3).unwrap()
+    dispatch_pointer(board.canvas, "pointerdown", 100.0, 8.0, 0)
+    dispatch_pointer(board.canvas, "pointermove", 140.0, 33.0, 0)
+    dispatch_pointer(board.canvas, "pointerup", 140.0, 33.0, 0)
+    let a0 = board.stage.dest_of(c0).unwrap()
+    let a2 = board.stage.dest_of(c2).unwrap()
+    let a3 = board.stage.dest_of(c3).unwrap()
+    let dpr = board.stage.viewport().dpr
+    let dx0 = (a0.x - b0.x) / dpr
+    let dx2 = (a2.x - b2.x) / dpr
+    let dx3 = (a3.x - b3.x) / dpr
+    let ok = (dx0 - 40.0).abs() <= 0.5 &&
+      (dx2 - 40.0).abs() <= 0.5 &&
+      dx3.abs() <= 0.5
+    board_log(
+      board,
+      "\{if ok { "COLUMNS PASS" } else { "COLUMNS FAIL" }}: dx0=\{dx0} dx2=\{dx2} other_column_dx=\{dx3}",
+    )
+    board_log(board, "SELFTEST DONE")
+  })
+}
+
+///|
+/// `?cam=1`: right-drag pans by (40,25), then a wheel zoom of 1.1x around an
+/// empty anchor must scale the card and keep its centre hit-testable.
+fn run_camera_selftest(board : Board) -> Unit {
+  @driver.set_timeout(300, () => {
+    let id : @core.NodeId = { value: 0, }
+    guard board.stage.dest_of(id) is Some(before) else {
+      board_log(board, "CAM FAIL: card0 was not drawn")
+      board_log(board, "SELFTEST DONE")
+      return
+    }
+    let dpr = board.stage.viewport().dpr
+    dispatch_pointer(board.canvas, "pointerdown", 600.0, 470.0, 2)
+    dispatch_pointer(board.canvas, "pointermove", 640.0, 495.0, 2)
+    dispatch_pointer(board.canvas, "pointerup", 640.0, 495.0, 2)
+    let panned = board.stage.dest_of(id).unwrap()
+    let pan_dx = (panned.x - before.x) / dpr
+    let pan_dy = (panned.y - before.y) / dpr
+    let anchor : @geom.Vec2 = { x: 600.0, y: 470.0, }
+    dispatch_wheel(board.canvas, anchor.x, anchor.y, -120.0)
+    let zoomed = board.stage.dest_of(id).unwrap()
+    let ratio = zoomed.width / panned.width
+    let vx0 = (panned.x - anchor.x * dpr) / dpr
+    let vy0 = (panned.y - anchor.y * dpr) / dpr
+    let vx1 = (zoomed.x - anchor.x * dpr) / dpr
+    let vy1 = (zoomed.y - anchor.y * dpr) / dpr
+    let anchor_ok = (vx1 - vx0 * 1.1).abs() <= 1.0 &&
+      (vy1 - vy0 * 1.1).abs() <= 1.0
+    let center : @geom.Vec2 = {
+      x: (zoomed.x + zoomed.width / 2.0) / dpr,
+      y: (zoomed.y + zoomed.height / 2.0) / dpr,
+    }
+    let hit_ok = board.stage.hit_test(center) is Some(hit) && hit == id
+    let ok = (pan_dx - 40.0).abs() <= 1.0 &&
+      (pan_dy - 25.0).abs() <= 1.0 &&
+      (ratio - 1.1).abs() <= 0.02 &&
+      anchor_ok &&
+      hit_ok
+    board_log(
+      board,
+      "\{if ok { "CAM PASS" } else { "CAM FAIL" }}: pan=(\{pan_dx},\{pan_dy}) zoom_ratio=\{ratio} anchor_ok=\{anchor_ok} hit=\{hit_ok}",
+    )
+    board_log(board, "SELFTEST DONE")
+  })
+}
+
+///|
 fn main {
   let doc = @driver.document()
   guard doc.query_selector("#stage") is Some(stage_el) else {
@@ -106,6 +245,10 @@ fn main {
     run_size_sync(board, doc)
   } else if @driver.js_int_param("rotate") == 1 {
     run_rotation(board, doc)
+  } else if @driver.js_int_param("columns") == 1 {
+    run_columns_selftest(board)
+  } else if @driver.js_int_param("cam") == 1 {
+    run_camera_selftest(board)
   } else if selftest_mode {
     schedule_selftest(board)
   } else if @driver.js_int_param("hit") == 1 {
@@ -232,8 +375,9 @@ fn run_rotation(board : Board, doc : @driver.Document) -> Unit {
   @driver.set_timeout(250, () => {
     let dpr = board.stage.viewport().dpr
     let center : @geom.Vec2 = { x: 30.0 + w / 2.0, y: 20.0 + h / 2.0, }
-    // Inside the AABB, above the rotated top edge: outside the painted card.
-    let above_quad : @geom.Vec2 = { x: 220.0, y: 5.0, }
+    // Inside the AABB, below the column header and above the rotated top
+    // edge: outside the painted card.
+    let above_quad : @geom.Vec2 = { x: 220.0, y: 18.0, }
     let hit_center = board.stage.hit_test(center) is Some(hit) && hit == id
     let hit_above = board.stage.hit_test(above_quad) is Some(hit) && hit == id
     let t = board.canvas.get_element_transform(el)
@@ -336,7 +480,73 @@ fn build_board(
     elements[id.value] = el
     nodes.push(node)
   }
-  stage.set_scene(root=@core.SceneBuilder::group(@geom.Mat3::identity(), nodes))
+  // Column headers, built after the cards so the card NodeIds used by the
+  // acceptance checks stay stable (0..7). Each header is painted on top (z).
+  let handles : Map[Int32, Unit] = Map([])
+  let handle_nodes : Array[@core.SceneNode] = []
+  let handle_ids : Array[@core.NodeId] = []
+  let column_xs : Array[Double] = [30.0, 240.0, 450.0]
+  let mut h = 0
+  while h < 3 {
+    let selector = "#col\{h}"
+    match doc.query_selector(selector) {
+      Some(el) => {
+        let box = el.measure_box()
+        let node = builder.html(
+          @core.HtmlProps::make(
+            size={ width: box[0], height: box[1], },
+            transform=@geom.Mat3::translate(column_xs[h], 0.0),
+            z=10.0,
+          ),
+        )
+        match node.id() {
+          Some(id) => {
+            stage.bind(id~, element=el)
+            elements[id.value] = el
+            handles[id.value] = ()
+            handle_nodes.push(node)
+            handle_ids.push(id)
+          }
+          None => ()
+        }
+      }
+      None => @driver.console_log("kanban: missing \{selector}")
+    }
+    h += 1
+  }
+  // Wrap each column in a named group so a header drag moves cards as a unit.
+  let groups : Array[@core.SceneNode] = []
+  let columns : Map[Int32, (@core.NodeId, @geom.Mat3)] = Map([])
+  let col_xf : Map[Int32, @geom.Mat3] = Map([])
+  let ranges : Array[(Int32, Int32)] = [(0, 3), (3, 6), (6, 8)]
+  let mut c = 0
+  while c < 3 {
+    let (start, stop) = ranges[c]
+    let children : Array[@core.SceneNode] = []
+    let mut k = start
+    while k < stop {
+      children.push(nodes[k])
+      k += 1
+    }
+    if c < handle_nodes.length() {
+      children.push(handle_nodes[c])
+    }
+    let group = builder.group_named(@geom.Mat3::identity(), children)
+    match group.id() {
+      Some(gid) => {
+        groups.push(group)
+        if c < handle_ids.length() {
+          columns[handle_ids[c].value] = (gid, @geom.Mat3::identity())
+          col_xf[handle_ids[c].value] = @geom.Mat3::identity()
+        }
+      }
+      None => groups.push(group)
+    }
+    c += 1
+  }
+  stage.set_scene(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), groups),
+  )
   let _ = diff_mode
   {
     stage,
@@ -345,35 +555,89 @@ fn build_board(
     selected: [],
     drag: { active: false, grab: { x: 0.0, y: 0.0, }, items: [], },
     band: { active: false, start: { x: 0.0, y: 0.0, }, },
+    columns,
+    col_xf,
+    handles,
+    column_handle: None,
+    column_gid: None,
+    column_grab: { x: 0.0, y: 0.0, },
+    column_base: @geom.Mat3::identity(),
+    zoom: 1.0,
+    panning: false,
+    pan_grab: { x: 0.0, y: 0.0, },
+    camera_start: @geom.Mat3::identity(),
   }
+}
+
+///|
+fn zoom_camera(board : Board, x : Double, y : Double, delta_y : Double) -> Unit {
+  let factor = if delta_y < 0.0 { 1.1 } else { 1.0 / 1.1 }
+  let next = (board.zoom * factor).clamp(min=0.5, max=2.5)
+  let k = next / board.zoom
+  if (k - 1.0).abs() < 1.0e-9 {
+    return
+  }
+  board.stage.set_camera(
+    @geom.Mat3::around_point({ x, y, }, @geom.Mat3::scale(k, k)).mul(
+      board.stage.camera(),
+    ),
+  )
+  board.zoom = next
+  board_log(board, "camera zoom a=\{next}")
 }
 
 ///|
 fn wire_interactions(board : Board) -> Unit {
   let canvas = board.canvas
-  canvas.set_onpointerdown((x, y, _button) => {
+  canvas.suppress_context_menu()
+  canvas.set_onpointerdown((x, y, button) => {
     let p : @geom.Vec2 = { x, y, }
+    if button == 2 {
+      board.panning = true
+      board.pan_grab = p
+      board.camera_start = board.stage.camera()
+      board_log(board, "camera pan start")
+      return
+    }
     match board.stage.hit_test(p) {
-      Some(id) => {
-        // Click selects (standard single-select); dragging moves the whole
-        // selection when the grabbed card is part of it.
-        if !board_is_selected(board, id) {
-          board.selected = [id]
-          board_apply_selection_highlight(board)
+      Some(id) =>
+        match board.columns.get(id.value) {
+          Some(entry) => {
+            board.column_handle = Some(id)
+            board.column_gid = Some(entry.0)
+            board.column_base = match board.col_xf.get(id.value) {
+              Some(m) => m
+              None => entry.1
+            }
+            board.column_grab = p
+            board_log(board, "column drag start id=\{id.value}")
+          }
+          None => {
+            // Click selects (standard single-select); dragging moves the
+            // whole selection when the grabbed card is part of it.
+            if !board_is_selected(board, id) {
+              board.selected = [id]
+              board_apply_selection_highlight(board)
+            }
+            let items : Array[(@core.NodeId, Double, Double)] = []
+            for s in board.selected {
+              if board.handles.get(s.value) is Some(_) {
+                continue
+              }
+              guard board_card_origin(board, s) is Some(origin) else {
+                continue
+              }
+              items.push((s, origin.0, origin.1))
+            }
+            board.drag.active = true
+            board.drag.grab = p
+            board.drag.items = items
+            board_log(
+              board,
+              "drag start n=\{board.selected.length()} at (\{x},\{y})",
+            )
+          }
         }
-        let items : Array[(@core.NodeId, Double, Double)] = []
-        for s in board.selected {
-          guard board_card_origin(board, s) is Some(origin) else { continue }
-          items.push((s, origin.0, origin.1))
-        }
-        board.drag.active = true
-        board.drag.grab = p
-        board.drag.items = items
-        board_log(
-          board,
-          "drag start n=\{board.selected.length()} at (\{x},\{y})",
-        )
-      }
       None => {
         // Empty canvas: begin rubber band.
         board.band.active = true
@@ -387,6 +651,28 @@ fn wire_interactions(board : Board) -> Unit {
   })
   canvas.set_onpointermove((x, y) => {
     let p : @geom.Vec2 = { x, y, }
+    if board.panning {
+      let dx = p.x - board.pan_grab.x
+      let dy = p.y - board.pan_grab.y
+      board.stage.set_camera(
+        @geom.Mat3::translate(dx, dy).mul(board.camera_start),
+      )
+      return
+    }
+    match board.column_gid {
+      Some(gid) => {
+        let dx = p.x - board.column_grab.x
+        let dy = p.y - board.column_grab.y
+        let moved = @geom.Mat3::translate(dx, dy).mul(board.column_base)
+        let _ = board.stage.set_group_transform(gid, moved)
+        match board.column_handle {
+          Some(handle) => board.col_xf[handle.value] = moved
+          None => ()
+        }
+        return
+      }
+      None => ()
+    }
     if board.drag.active {
       let dx = p.x - board.drag.grab.x
       let dy = p.y - board.drag.grab.y
@@ -422,6 +708,9 @@ fn wire_interactions(board : Board) -> Unit {
   })
   canvas.set_onpointerup((x, y) => {
     let p : @geom.Vec2 = { x, y, }
+    board.panning = false
+    board.column_gid = None
+    board.column_handle = None
     if board.drag.active {
       board.drag.active = false
       board_log(board, "drag end")
@@ -432,6 +721,9 @@ fn wire_interactions(board : Board) -> Unit {
       let dpr = board.stage.viewport().dpr
       let selected : Array[@core.NodeId] = []
       for id, _el in board.elements {
+        if board.handles.get(id) is Some(_) {
+          continue
+        }
         let nid : @core.NodeId = { value: id, }
         guard board.stage.dest_of(nid) is Some(dest) else { continue }
         let css = dest.scaled_by(1.0 / dpr)
@@ -447,15 +739,26 @@ fn wire_interactions(board : Board) -> Unit {
     }
   })
   canvas.set_onwheel((x, y, delta_y) => {
-    guard board.stage.hit_test({ x, y, }) is Some(id) else { return }
-    guard board.stage.props(id) is Some(props) else { return }
-    let f = if delta_y < 0.0 { 1.1 } else { 1.0 / 1.1 }
-    let scaled = props.transform.mul(@geom.Mat3::scale(f, f))
-    if scaled.a < 0.3 || scaled.a > 4.0 {
-      return
+    match board.stage.hit_test({ x, y, }) {
+      Some(id) =>
+        match board.columns.get(id.value) {
+          Some(_) => zoom_camera(board, x, y, delta_y)
+          None => {
+            guard board.stage.props(id) is Some(props) else { return }
+            let f = if delta_y < 0.0 { 1.1 } else { 1.0 / 1.1 }
+            let scaled = props.transform.mul(@geom.Mat3::scale(f, f))
+            if scaled.a < 0.3 || scaled.a > 4.0 {
+              return
+            }
+            let _ = board.stage.set_props(
+              id~,
+              props=props.with_transform(scaled),
+            )
+            board_log(board, "scale id=\{id.value} a=\{scaled.a}")
+          }
+        }
+      None => zoom_camera(board, x, y, delta_y)
     }
-    let _ = board.stage.set_props(id~, props=props.with_transform(scaled))
-    board_log(board, "scale id=\{id.value} a=\{scaled.a}")
   })
 }
 

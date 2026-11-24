@@ -44,6 +44,19 @@
         border-radius: 8px;
         width: 180px;
       }
+      #stage .col-head {
+        display: block;
+        margin: 0;
+        padding: 2px 8px;
+        width: 188px;
+        height: 12px;
+        border-radius: 6px;
+        background: #dfe7f7;
+        color: #35507f;
+        font: 600 11px/12px system-ui, sans-serif;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
       #stage form.sel {
         outline: 3px solid #f5a623;
         outline-offset: 2px;
@@ -110,6 +123,9 @@
     </p>
     <div id="board-wrap">
       <canvas id="stage" content="drawable">
+        <div drawable class="col-head" id="col0">todo</div>
+        <div drawable class="col-head" id="col1">doing</div>
+        <div drawable class="col-head" id="col2">done</div>
         <form drawable id="card0" class="todo">
           <label for="i0">todo · spec ADT</label>
           <input id="i0" value="scheduler design" />

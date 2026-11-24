@@ -135,3 +135,11 @@ pub extern "js" fn Document::set_onpointerdown_capture(
   f : (String) -> Unit,
 ) -> Unit =
   #| (doc, f) => doc.addEventListener('pointerdown', (e) => f(e.target.tagName + '#' + (e.target.id ?? '?')), { capture: true })
+
+///|
+/// Suppresses the native context menu so right-drag can be a camera pan.
+#borrow(self)
+pub extern "js" fn HtmlCanvasElement::suppress_context_menu(
+  self : Self,
+) -> Unit =
+  #| (c) => c.addEventListener('contextmenu', (e) => e.preventDefault())

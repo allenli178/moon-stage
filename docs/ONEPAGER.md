@@ -43,12 +43,14 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 - I12 canvas 裁剪：像素裁剪、局部命中过滤、`canvasClip` 让原生命中
   （`elementFromPoint`）同样止于裁剪边界。
 - I13 overlay 裁剪：元素局部 `clip-path` 多边形 + 裁剪内外的命中差异。
+- I14 kanban 列头拖拽：整列移动 40px，另一列不动。
+- I15 kanban 相机：右键拖拽平移 (40,25)，空白处滚轮 1.1x 缩放且锚点稳定。
 - preserveHitTestOrder 命中栈由纯函数 `hit_stack_next` 建模（保留槽位 /
   重新压栈 / 清除），canvas 与 overlay 各自按自身语义命中。
 - `e2e/accept.mjs` 一条命令跑完全部验收（无 API 时跳过 canvas 项、仍跑
   overlay），CI 在每次 push/PR 执行 `moon check --deny-warn` + 测试 + 构建
   + 浏览器验收。
-- 浏览器对拍 I4（8/8 卡 `getElementTransform` ≈ 推导）、I5（手动几何往返），
+- 浏览器对拍 I4（11/11 节点 `getElementTransform` ≈ 推导）、I5（手动几何往返），
   WebGPU 动画路径 I5-3D PASS。
 - I6 真实指针穿透 PASS（Chrome 158 + CDP `Input`），并断言事件按
   `clientX - canvas 边框` 换算后落在卡片内（`I6-COORD`）。

@@ -199,7 +199,7 @@ from that element while the event still bubbles to the canvas.
 | drag | `moon build --target js cmd/drag` | pointer drag + wheel scale, scripted selftest |
 | fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0, `?clip=1` checks clip parity |
 | camera | `moon build --target js cmd/camera` | pan/zoom camera, zoom-at-cursor, named column group, clip group; `?selftest=1` `?group=1` `?clip=1` |
-| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, group drag, Ctrl+F, selection via CSS class; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` |
+| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, card/column drag, camera pan+zoom, Ctrl+F; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` `?columns=1` `?cam=1` |
 | bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
 
@@ -214,7 +214,7 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 | I1 | plan == hand derivation; deterministic | pure MoonBit, 46 tests |
 | I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
 | I3 | hit stack == reverse paint order | pure MoonBit |
-| I4 | browser `getElementTransform` == derived CSS transform (8/8 cards) | headless Edge |
+| I4 | browser `getElementTransform` == derived CSS transform (11/11 nodes: 8 cards + 3 column headers) | headless Edge |
 | I5 | manual `updateElementGeometry` -> `getBoundingClientRect` match; also on the animated WebGPU path (I5-3D) | headless Edge |
 | I6 | trusted pointer events pierce into the drawable subtree, and the canvas-relative coords land inside the card (`I6-COORD`) | headless Chrome 158, CDP `Input` — PASS |
 | I7 | element reflow (CSS-only width change) reaches `props.size`, the dest rect and the hit box | headless Chrome 158 (`?sizes=1`) — PASS |
@@ -224,6 +224,8 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 | I11 | named group transform moves its subtree only | headless Chrome 158 (`camera/?group=1`) — PASS |
 | I12 | clip group: pixels clipped, local hits filtered, `canvasClip` bounds native hits/a11y | headless Chrome 158 (`camera/?clip=1`) — PASS |
 | I13 | overlay clip: element-local `clip-path` polygon and clipped hit testing | headless Chrome 158 (`fallback/?backend=overlay&clip=1`) — PASS |
+| I14 | column header drag moves its named group only | headless Chrome 158 (`kanban/?columns=1`) — PASS |
+| I15 | right-drag pan + cursor-anchored zoom in the real board | headless Chrome 158 (`kanban/?cam=1`) — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a
