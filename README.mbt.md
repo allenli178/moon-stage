@@ -247,9 +247,9 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 |---|---|---|
 | I1 | plan == hand derivation; deterministic | pure MoonBit, 48 tests |
 | I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
-| I3 | hit stack == reverse paint order | pure MoonBit |
-| I4 | browser `getElementTransform` == derived CSS transform (11/11 nodes: 8 cards + 3 column headers) | headless Edge |
-| I5 | manual `updateElementGeometry` -> `getBoundingClientRect` match; also on the animated WebGPU path (I5-3D) | headless Edge |
+| I3 | hit stack follows draw order; `preserveHitTestOrder` keeps an existing slot (pure model + tests) | pure MoonBit |
+| I4 | browser `getElementTransform` == derived CSS transform (11/11 nodes: 8 cards + 3 column headers) | headless Chrome 158 (`kanban/?selftest=1`) |
+| I5 | manual `updateElementGeometry` -> `getBoundingClientRect` match; also on the animated WebGPU path (I5-3D) | headless Chrome 158 (`kanban/?selftest=1`), I5-3D on Edge |
 | I6 | trusted pointer events pierce into the drawable subtree, and the canvas-relative coords land inside the card (`I6-COORD`) | headless Chrome 158, CDP `Input` — PASS |
 | I7 | element reflow (CSS-only width change) reaches `props.size`, the dest rect and the hit box | headless Chrome 158 (`?sizes=1`) — PASS |
 | I8 | rotated node: geometry matrix rotated, pixels rotated (AABB corner empty), quad-accurate hit test | headless Chrome 158 (`?rotate=1`) — PASS |
@@ -278,14 +278,14 @@ overlay runner, so the fallback stays covered on browsers without the API.
 `.github/workflows/ci.yml` runs `moon check --deny-warn`, `moon test`, the JS
 build and that suite on every push/PR.
 
-Benchmark (real-clock, CDP, headless Edge): 1000 cards = 0.8 ms/frame
-(1000 `drawElementImage` + full replan), cold start 8.7 ms; 5000 cards =
-20 ms/frame, cold start 17.4 ms. Re-run on Chrome 158 / macOS: 0.86 ms and
-4.5-5.0 ms per frame (after the props-override table), cold start 10.4 / 21.5-27.2 ms. These are submission costs (plan
-plus draw calls inside the input handler); raster/composite happens
-asynchronously and is not included, and `fps_est` is capped at 60 rather than
-measured. Artifact size: kanban demo 20.5 KB gzipped, no runtime
-dependencies.
+Benchmark (real-clock, CDP; initial headless-Edge run, then re-run on
+Chrome 158 / macOS): 1000 cards = 0.8 / 0.86 ms per frame (1000
+`drawElementImage` + full replan), cold start 8.7 / 10.4 ms; 5000 cards =
+20 / 4.5-5.0 ms per frame, cold start 17.4 / 21.5-27.2 ms. Platform
+difference is large at this scale; treat these as submission costs (plan plus
+draw calls inside the input handler). Raster/composite happens asynchronously
+and is not included, and `fps_est` is capped at 60 rather than measured.
+Artifact size: kanban demo 36.8 KB gzipped, no runtime dependencies.
 
 ## Known boundaries
 
@@ -336,6 +336,8 @@ Deferred to 0.2+ (additive unless noted):
 
 A final showcase demo is intentionally postponed until this list settles, so
 it can be built against a stable API instead of driving changes to it.
+
+See [CHANGELOG.md](CHANGELOG.md) for the 0.1.0 feature set.
 
 ## License
 

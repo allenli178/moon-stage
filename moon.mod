@@ -23,4 +23,4 @@ keywords = [ "html-in-canvas", "canvas", "scene-graph", "webgpu", "ui" ]
 
 preferred_target = "js"
 
-description = "Type-safe HTML-in-Canvas scene graph for MoonBit: pure scheduling core, thin browser FFI, canvas and DOM-overlay runners, property-tested geometry sync"
+description = "Type-safe HTML-in-Canvas scene graph for MoonBit: pure scheduler with camera, named groups, clipping, visibility and opacity; canvas and DOM-overlay runners"

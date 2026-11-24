@@ -289,9 +289,9 @@ fn flatten(
 /// outside world; the only mutation is consuming the dirty set, so the same
 /// scene + dirty state always produces the same plan (property I1).
 ///
-/// `hit_stack` is the reverse paint order: with auto geometry, each drawn
-/// element is pushed onto the top of the canvas hit-test stack in draw
-/// order, so the last drawn (front-most in z) is hit-tested first.
+/// `hit_stack` models the canvas hit-test stack (`hit_stack_next`): auto
+/// geometry pushes each drawn element to the top, `preserve_hit_order` keeps
+/// an existing slot, and hidden/cleared ids drop out.
 pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
   let ops : Array[PlanOp] = []
   let drawn : Map[Int32, Unit] = Map([])

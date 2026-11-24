@@ -463,10 +463,9 @@ pub fn Stage::props(self : Self, id : @core.NodeId) -> @core.HtmlProps? {
 }
 
 ///|
-/// Front-most element at a CSS-pixel canvas point, using the local_pt model of
-/// the last executed plan (reverse paint order + dest-rect containment in
-/// device pixels). Matches the browser's auto-geometry hit stack for our
-/// draw order; `preserve_hit_order` subtleties are modeled in W3.
+/// Front-most element at a CSS-pixel canvas point, using the model built from
+/// the last plan: preserve-aware hit order, quad-accurate rotation and the
+/// inherited clip stack. Dest rects are compared in device pixels.
 pub fn Stage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
   let dpr = self.viewport.dpr
   let x = css.x * dpr

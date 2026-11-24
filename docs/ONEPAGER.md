@@ -61,9 +61,9 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
   `clientX - canvas 边框` 换算后落在卡片内（`I6-COORD`）。
 - 双后端差分：canvas vs DOM overlay 4/4 一致（含拖拽后）。
 - 基准（真实时钟 CDP）：1000 卡 0.8ms/帧、冷启动 8.7ms；5000 卡 20ms/帧、
-  17.4ms（headless Edge）；Chrome 158/macOS 复跑为 0.88ms 与 4.8ms。
+  17.4ms（headless Edge）；Chrome 158/macOS 复跑为 0.86ms 与 4.5-5.0ms。
   该指标是提交侧成本（plan + draw 调用），光栅/合成异步完成、不计入。
-  产物 gzip 20.5KB，零运行时依赖。
+  产物 gzip 36.8KB，零运行时依赖。
 - 浏览器实现边界如实报告：元素纹理快照边界（webgpu 上下文拿不到 paint
   record）——glass demo 降级为仅几何同步并精确上报。
 
@@ -75,16 +75,18 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 |---|---|
 | hello | form 画进 canvas，输入仍活 |
 | drag | 拖拽 + 滚轮缩放，脚本化自检 |
-| kanban | 框选多选、组拖拽、选中高亮（CSS class → 快照自动失效）、Ctrl+F |
+| kanban | 框选/组拖拽/列头拖列、相机平移缩放与 fit、Ctrl+F、可见性与透明度自检 |
+| camera | 光标缩放、命名组、裁剪组；`?selftest=1` `?group=1` `?clip=1` |
+| fallback | `mount_any` 自动后端；`?backend=overlay` 强制 overlay，含裁剪/可见性/透明度自检 |
 | bench | `?n=1000/5000` 吞吐 |
 | glass | WebGPU 纹理路径 + 手动 `updateElementGeometry`（I5-3D） |
 
-所有 demo 支持 `?selftest=1` 无头验收（headless Edge + `e2e/cdp.mjs`）。
+所有 demo 支持无头验收（`e2e/accept.mjs` + CDP，Chrome 158 实机）。
 
 ## Roadmap
 
 - 0.2+：真正的组组合成（离屏层）用于透明度、视口剔除与 FFI 批处理、
-  键盘焦点与多指手势；API 冻结前不做最终展示 demo。
+  键盘焦点与多指手势；展示场景已融入 kanban（相机/列组/裁剪/可见性/透明度）。
 - 其余浏览器实现缺口探测随 Chromium 补齐自动转 PASS（I6 已转 PASS）
 - OffscreenCanvas/worker 快照路径（`captureElementImage` transfer）
 - wasm-gc 调度核心（host-import FFI）与 WebGPU 绑定包

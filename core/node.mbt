@@ -20,8 +20,9 @@ pub(all) struct HtmlProps {
   /// accumulated group transform: `m = acc.mul(transform)`. Dragging and
   /// scaling update this field.
   transform : @geom.Mat3
-  /// Explicit paint z-order. Nodes sort ascending by `z`, ties keep
-  /// document order; the browser hit stack follows reverse paint order.
+  /// Explicit paint z-order. Nodes sort ascending by `z`, ties keep document
+  /// order; the hit stack follows draw order, except `preserve_hit_order`
+  /// nodes keep an existing slot.
   z : Double
   /// Canvas element clip (hit-test clipping) in `canvasTransform` space.
   clip : @geom.Rect?
