@@ -176,6 +176,19 @@ const canvasChecks = [
         },
       ],
       [
+        'whiteboard selftest',
+        async () => {
+          await navigate(`${BASE}/cmd/whiteboard/index.html?selftest=1`, 900)
+          await waitFor(['WB SELFTEST PASS', 'WB SELFTEST DONE'])
+          const text = await pageText()
+          const fails = /WB SELFTEST PASS (\d+) FAIL (\d+)/.exec(text)
+          if (!fails || fails[2] !== '0') {
+            throw new Error(`whiteboard selftest: ${text}`)
+          }
+          return `pass=${fails[1]} fail=0 (drag/resize/rotate/undo/persist/camera)`
+        },
+      ],
+      [
         'kanban rotation (I8)',
         async () => {
           await navigate(`${BASE}/cmd/kanban/index.html?rotate=1`, 900)

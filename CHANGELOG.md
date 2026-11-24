@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- `hit_stack_next` is now linear in the op count. The previous version copied
+  the whole stack on every move-to-top and re-scanned the drawn set when
+  filtering, so a frame with N drawables cost O(N²). Measured on Chrome 158 /
+  macOS (M5), 5000 piled cards went from 154 ms to 8.1 ms per frame and 10000
+  from 966 ms to 182 ms. Semantics (auto push, `preserveHitTestOrder` keeps its
+  slot, `clearElementGeometry` removes) are unchanged; all 51 tests pass.
+- `cmd/bench` gains `?spread=1`, which lays the cards out as a wide board
+  instead of the 5x4 pile. It separates per-draw cost from overdraw: 10k
+  cards = 13.4 ms, 20k = 29.9 ms, 50k = 87.6 ms per frame on the same setup.
+
+### Demos
+
+- `cmd/whiteboard`: infinite whiteboard built on the 0.1 API — notes, shapes
+  and text stay real DOM inside the canvas. Marquee/group drag, handle resize,
+  rotation, double-click editing, undo/redo, z-order, tones and localStorage
+  persistence. `?selftest=1` runs 26 headless checks (hit, drag, handle
+  geometry, resize, rotate, delete/restore, text edit, persistence, pan and
+  cursor-anchored zoom); `e2e/accept.mjs` and CI run it with the rest of the
+  matrix.
+
 ## 0.1.0 — 2026-11-24
 
 Initial release: a type-safe HTML-in-Canvas scene graph for MoonBit with a

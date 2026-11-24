@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage whiteboard — HTML-in-Canvas</title>
+    <style>
+      :root {
+        --ink: #1f2937;
+        --muted: #6b7280;
+        --line: rgba(31, 41, 55, 0.1);
+        --accent: #2f6fed;
+        --panel: rgba(255, 255, 255, 0.86);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif;
+        background: #f2f4f7;
+        color: var(--ink);
+      }
+      #app {
+        position: fixed;
+        inset: 0;
+      }
+      #stage {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        background-color: #fbfbfa;
+        background-image: radial-gradient(
+          circle,
+          rgba(120, 134, 158, 0.35) 1px,
+          transparent 1px
+        );
+        background-size: 24px 24px;
+        touch-action: none;
+      }
+      /* One real DOM box per whiteboard item, painted by the scene graph. */
+      .wb-item {
+        position: absolute;
+        left: 0;
+        top: 0;
+        margin: 0;
+        overflow: hidden;
+        user-select: none;
+      }
+      .wb-item.sel {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+      }
+      .wb-note {
+        border-radius: 14px;
+        padding: 18px 18px 14px;
+        border: 1px solid rgba(31, 41, 55, 0.07);
+        box-shadow:
+          0 8px 20px rgba(31, 41, 55, 0.09),
+          0 1px 2px rgba(31, 41, 55, 0.08);
+        font: 15px/1.5 ui-sans-serif, system-ui, sans-serif;
+      }
+      .wb-note .body,
+      .wb-text .body {
+        width: 100%;
+        height: 100%;
+        outline: none;
+        white-space: pre-wrap;
+        overflow: hidden;
+        overflow-wrap: anywhere;
+      }
+      .wb-note .body:empty::before {
+        content: "Write a note…";
+        color: rgba(31, 41, 55, 0.32);
+      }
+      .wb-text .body:empty::before {
+        content: "Type something";
+        color: rgba(31, 41, 55, 0.3);
+      }
+      .wb-text {
+        background: transparent;
+        font: 600 28px/1.25 ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: -0.01em;
+      }
+      .wb-rect,
+      .wb-ellipse {
+        border: 2px solid rgba(31, 41, 55, 0.24);
+        box-shadow: 0 4px 12px rgba(31, 41, 55, 0.06);
+      }
+      .wb-ellipse {
+        border-radius: 50%;
+      }
+      .t0 {
+        background: #ffe89a;
+      }
+      .t1 {
+        background: #ffc9d8;
+      }
+      .t2 {
+        background: #bcd8ff;
+      }
+      .t3 {
+        background: #bff0cf;
+      }
+      .t4 {
+        background: #dcc9ff;
+      }
+      .t5 {
+        background: #ffd2ad;
+      }
+      .t6 {
+        background: #ffffff;
+      }
+      .wb-text.t0,
+      .wb-text.t1,
+      .wb-text.t2,
+      .wb-text.t3,
+      .wb-text.t4,
+      .wb-text.t5,
+      .wb-text.t6 {
+        background: transparent;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="stage" content="drawable"></canvas>
+      <div id="selbox"></div>
+      <div id="hd0" class="hnd" style="cursor: nwse-resize"></div>
+      <div id="hd1" class="hnd" style="cursor: ns-resize"></div>
+      <div id="hd2" class="hnd" style="cursor: nesw-resize"></div>
+      <div id="hd3" class="hnd" style="cursor: ew-resize"></div>
+      <div id="hd4" class="hnd" style="cursor: nwse-resize"></div>
+      <div id="hd5" class="hnd" style="cursor: ns-resize"></div>
+      <div id="hd6" class="hnd" style="cursor: nesw-resize"></div>
+      <div id="hd7" class="hnd" style="cursor: ew-resize"></div>
+      <div id="rot"></div>
+      <div id="bar">
+        <button class="tool on" id="tool-select" title="Select (V)">↖</button>
+        <button class="tool" id="tool-hand" title="Pan (H)">✥</button>
+        <span class="sep"></span>
+        <button class="tool" id="tool-note" title="Sticky note (N)">▤</button>
+        <button class="tool" id="tool-rect" title="Rectangle (R)">▭</button>
+        <button class="tool" id="tool-ellipse" title="Ellipse (O)">◯</button>
+        <button class="tool" id="tool-text" title="Text (T)">T</button>
+        <span class="sep"></span>
+        <button class="tool" id="undo" title="Undo (⌘Z)">↶</button>
+        <button class="tool" id="redo" title="Redo (⇧⌘Z)">↷</button>
+        <button class="tool" id="duplicate" title="Duplicate (⌘D)">⧉</button>
+        <button class="tool" id="delete" title="Delete (⌫)">⌫</button>
+        <button class="tool" id="back" title="Send to back">⤓</button>
+        <button class="tool" id="front" title="Bring to front">⤒</button>
+        <span class="sep"></span>
+        <span class="swatches">
+          <button class="swatch" id="sw0" title="Butter"></button>
+          <button class="swatch" id="sw1" title="Rose"></button>
+          <button class="swatch" id="sw2" title="Sky"></button>
+          <button class="swatch" id="sw3" title="Mint"></button>
+          <button class="swatch" id="sw4" title="Lilac"></button>
+          <button class="swatch" id="sw5" title="Peach"></button>
+        </span>
+        <span class="sep"></span>
+        <button class="tool" id="zoom-out" title="Zoom out (−)">−</button>
+        <span id="zoom" class="zoom">100%</span>
+        <button class="tool" id="zoom-in" title="Zoom in (+)">+</button>
+        <button class="tool" id="fit" title="Fit board (F)">⤢</button>
+        <button class="tool" id="reset" title="Reset view (0)">⌂</button>
+      </div>
+      <div id="hud" class="pill">0 items</div>
+      <div id="hint" class="pill hint">
+        double-click to edit · drag corners to resize · right-drag to pan ·
+        <kbd>⌘Z</kbd> undo · <kbd>Ctrl+F</kbd> finds the text
+      </div>
+      <div id="probe"></div>
+    </div>
+    <style>
+      #bar {
+        position: absolute;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 7px 8px;
+        background: var(--panel);
+        backdrop-filter: blur(14px);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        box-shadow: 0 12px 32px rgba(31, 41, 55, 0.14);
+        z-index: 10;
+      }
+      .tool {
+        width: 34px;
+        height: 34px;
+        border: 0;
+        border-radius: 9px;
+        background: transparent;
+        color: #4b5563;
+        font: 600 16px/1 ui-sans-serif, system-ui, sans-serif;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        transition:
+          background 0.15s,
+          color 0.15s,
+          transform 0.15s;
+      }
+      .tool:hover {
+        background: #eef2f9;
+        color: var(--ink);
+      }
+      .tool:active {
+        transform: scale(0.94);
+      }
+      .tool.on {
+        background: var(--accent);
+        color: #fff;
+        box-shadow: 0 4px 10px rgba(47, 111, 237, 0.35);
+      }
+      .sep {
+        width: 1px;
+        height: 22px;
+        background: var(--line);
+        margin: 0 3px;
+      }
+      .swatches {
+        display: flex;
+        gap: 5px;
+        padding: 0 2px;
+      }
+      .swatch {
+        width: 19px;
+        height: 19px;
+        border-radius: 50%;
+        border: 2px solid #fff;
+        box-shadow: 0 0 0 1px rgba(31, 41, 55, 0.16);
+        cursor: pointer;
+        padding: 0;
+      }
+      .swatch:hover {
+        transform: scale(1.12);
+      }
+      .swatch.on {
+        box-shadow: 0 0 0 2px var(--accent);
+      }
+      #sw0 {
+        background: #ffe89a;
+      }
+      #sw1 {
+        background: #ffc9d8;
+      }
+      #sw2 {
+        background: #bcd8ff;
+      }
+      #sw3 {
+        background: #bff0cf;
+      }
+      #sw4 {
+        background: #dcc9ff;
+      }
+      #sw5 {
+        background: #ffd2ad;
+      }
+      .zoom {
+        min-width: 42px;
+        text-align: center;
+        font: 600 12px/1 ui-monospace, SFMono-Regular, monospace;
+        color: var(--muted);
+      }
+      .hnd {
+        position: absolute;
+        width: 10px;
+        height: 10px;
+        margin: -5px 0 0 -5px;
+        border-radius: 50%;
+        border: 2px solid var(--accent);
+        background: #fff;
+        box-shadow: 0 1px 3px rgba(31, 41, 55, 0.25);
+        display: none;
+        z-index: 8;
+      }
+      #rot {
+        position: absolute;
+        width: 12px;
+        height: 12px;
+        margin: -6px 0 0 -6px;
+        border-radius: 50%;
+        background: var(--accent);
+        box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.18);
+        display: none;
+        cursor: grab;
+        z-index: 8;
+      }
+      #selbox {
+        position: absolute;
+        border: 1.5px dashed var(--accent);
+        border-radius: 6px;
+        display: none;
+        pointer-events: none;
+        z-index: 7;
+      }
+      .pill {
+        position: absolute;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        box-shadow: 0 6px 18px rgba(31, 41, 55, 0.08);
+        font: 600 12px/1.3 ui-monospace, SFMono-Regular, monospace;
+        color: var(--muted);
+        z-index: 9;
+      }
+      #hud {
+        left: 18px;
+        bottom: 18px;
+      }
+      .hint {
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        font-weight: 500;
+        font-size: 12.5px;
+        color: #6b7280;
+        white-space: nowrap;
+      }
+      kbd {
+        font: 600 11px ui-monospace, monospace;
+        background: #eef1f6;
+        border: 1px solid #dde3ec;
+        border-radius: 4px;
+        padding: 0 4px;
+      }
+      #probe {
+        position: absolute;
+        right: 16px;
+        bottom: 18px;
+        max-width: 42vw;
+        font: 11px/1.4 ui-monospace, monospace;
+        color: #98a1af;
+        text-align: right;
+        pointer-events: none;
+      }
+    </style>
+    <script>
+      // Mirror MoonBit logs so the selftest is readable without devtools.
+      const probeEl = document.getElementById('probe')
+      const orig = console.log.bind(console)
+      const lines = []
+      console.log = (...args) => {
+        lines.push(args.join(' '))
+        if (lines.length > 6) lines.shift()
+        probeEl.textContent = lines.join(' · ')
+        orig(...args)
+      }
+    </script>
+    <!-- Built with: moon build --target js cmd/whiteboard
+         then copy whiteboard.js next to this file and serve over http. -->
+    <script type="module" src="./whiteboard.js"></script>
+  </body>
+</html>

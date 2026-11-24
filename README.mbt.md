@@ -25,6 +25,12 @@ pan, wheel over empty space to zoom.
 group (`?clip=1`). Screenshots and the GIF are produced by `e2e/shots.mjs` and
 `e2e/make_gif.py` against a headless Chrome, not mocked up.
 
+![whiteboard demo: notes, shapes and text as real DOM on an infinite canvas](docs/assets/whiteboard.png)
+
+`cmd/whiteboard`: an infinite board where notes, shapes and text are real DOM
+inside the canvas — double-click to edit, drag a marquee, resize from any
+handle, rotate, undo, and reload with the board intact (`localStorage`).
+
 ## Architecture
 
 ```
@@ -234,7 +240,8 @@ from that element while the event still bubbles to the canvas.
 | fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0, `?clip=1` clip parity, `?hide=1` visibility parity, `?opacity=1` opacity parity |
 | camera | `moon build --target js cmd/camera` | pan/zoom camera, zoom-at-cursor, named column group, clip group; `?selftest=1` `?group=1` `?clip=1` |
 | kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, card/column drag, camera pan+zoom+fit, Ctrl+F; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` `?columns=1` `?cam=1` `?fit=1` `?hide=1` `?opacity=1` |
-| bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
+| whiteboard | `moon build --target js cmd/whiteboard` | infinite canvas: notes/shapes/text, marquee, handle resize+rotate, undo/redo, z-order, localStorage; `?selftest=1` (26 checks) |
+| bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput; `?spread=1` spreads the cards over a wide board to separate draw cost from overdraw |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
 
 Chrome 158 runs these without flags (verified on macOS). On older Chrome,
@@ -265,6 +272,7 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 | I18 | overlay group visibility: DOM `visibility` plus hit filtering | headless Chrome 158 (`fallback/?backend=overlay&hide=1`) — PASS |
 | I19 | group opacity dims pixels and keeps the hit target | headless Chrome 158 (`kanban/?opacity=1`) — PASS |
 | I20 | overlay opacity maps to per-card CSS `opacity`, hits unchanged | headless Chrome 158 (`fallback/?backend=overlay&opacity=1`) — PASS |
+| I21 | whiteboard: hit/drag, handle geometry + resize, rotate, undo/redo, delete-restore, persistence, cursor-anchored zoom, DOM text edit | headless Chrome 158 (`whiteboard/?selftest=1`, 26 checks) — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a
@@ -286,6 +294,14 @@ difference is large at this scale; treat these as submission costs (plan plus
 draw calls inside the input handler). Raster/composite happens asynchronously
 and is not included, and `fps_est` is capped at 60 rather than measured.
 Artifact size: kanban demo 36.8 KB gzipped, no runtime dependencies.
+
+The default layout piles every card into a 5x4 spot grid, so above ~2k it
+mostly measures overdraw. `?spread=1` lays the same cards out as a wide board
+and tracks draw cost alone (Chrome 158 / macOS, M5): 10k = 13.4 ms,
+20k = 29.9 ms, 50k = 87.6 ms per frame — linear in N, i.e. ~1.3-1.8 µs per
+element for replan + `drawElementImage`. `hit_stack_next` is linear too; the
+previous copy-per-move implementation made the 5k piled run 154 ms instead of
+8 ms.
 
 ## Known boundaries
 
@@ -334,8 +350,9 @@ Deferred to 0.2+ (additive unless noted):
 - OffscreenCanvas/worker snapshots;
 - keyboard focus model and multi-pointer gestures.
 
-A final showcase demo is intentionally postponed until this list settles, so
-it can be built against a stable API instead of driving changes to it.
+`cmd/whiteboard` is the showcase demo, built on this frozen surface: items,
+selection, handles, history and persistence exercise the scene API without
+changing it.
 
 See [CHANGELOG.md](CHANGELOG.md) for the 0.1.0 feature set.
 

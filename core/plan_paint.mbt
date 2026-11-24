@@ -38,38 +38,6 @@ fn z_sorted(
 }
 
 ///|
-/// Position of `id` in a back-to-front stack, or -1 when absent.
-fn stack_index(stack : Array[NodeId], id : NodeId) -> Int32 {
-  let mut i = 0
-  for existing in stack {
-    if existing == id {
-      return i
-    }
-    i += 1
-  }
-  -1
-}
-
-///|
-fn stack_without(stack : Array[NodeId], id : NodeId) -> Array[NodeId] {
-  let out : Array[NodeId] = []
-  for existing in stack {
-    if !(existing == id) {
-      out.push(existing)
-    }
-  }
-  out
-}
-
-///|
-/// Moves `id` to the top (end) of a back-to-front stack.
-fn stack_push_top(stack : Array[NodeId], id : NodeId) -> Array[NodeId] {
-  let out = stack_without(stack, id)
-  out.push(id)
-  out
-}
-
-///|
 /// Model of the canvas hit-test stack after executing `ops`, given the
 /// previous stack (front-most first).
 ///
@@ -85,45 +53,84 @@ fn stack_push_top(stack : Array[NodeId], id : NodeId) -> Array[NodeId] {
 /// Elements that are no longer drawn this frame are dropped, so the local
 /// model never accumulates dead ids. The result is front-most first, matching
 /// `PaintPlan.hit_stack` and `Stage::hit_test`.
+///
+/// A move-to-top only records when it happened, so the final order is
+/// "moved ids by last move, then untouched ids in their previous order".
+/// That keeps the model linear in the op count; copying the whole stack per
+/// move made every frame quadratic once a scene had thousands of drawables.
 pub fn hit_stack_next(
   prev : Array[NodeId],
   ops : Array[PlanOp],
 ) -> Array[NodeId] {
-  let mut stack : Array[NodeId] = prev.rev()
-  let drawn : Array[NodeId] = []
+  let present : Map[Int32, Unit] = Map([])
+  for id in prev {
+    present[id.value] = ()
+  }
+  // id -> index in `moves` of its last move-to-top.
+  let last_move : Map[Int32, Int32] = Map([])
+  let drawn : Map[Int32, Unit] = Map([])
+  let moves : Array[NodeId] = []
   for op in ops {
     match op {
       DrawElement(id~, preserve_geometry~, ..) => {
-        drawn.push(id)
+        drawn[id.value] = ()
         if !preserve_geometry {
-          stack = stack_push_top(stack, id)
+          present[id.value] = ()
+          last_move[id.value] = moves.length()
+          moves.push(id)
         }
       }
       DrawElementTransformed(id~, preserve_geometry~, ..) => {
-        drawn.push(id)
+        drawn[id.value] = ()
         if !preserve_geometry {
-          stack = stack_push_top(stack, id)
+          present[id.value] = ()
+          last_move[id.value] = moves.length()
+          moves.push(id)
         }
       }
       UpdateGeometry(id~, preserve_hit_order~, ..) =>
         if preserve_hit_order {
-          if stack_index(stack, id) < 0 {
-            stack.push(id)
+          if present.get(id.value) is None {
+            present[id.value] = ()
+            last_move[id.value] = moves.length()
+            moves.push(id)
           }
         } else {
-          stack = stack_push_top(stack, id)
+          present[id.value] = ()
+          last_move[id.value] = moves.length()
+          moves.push(id)
         }
-      ClearGeometry(id~) => stack = stack_without(stack, id)
+      ClearGeometry(id~) => {
+        present.remove(id.value)
+        last_move.remove(id.value)
+      }
       PushClip(..) | PopClip | PushOpacity(..) | PopOpacity => ()
     }
   }
+  // Front-most first: moved ids in reverse move order, then untouched ids in
+  // their previous (front-most first) order. The reverse scan keeps only the
+  // last move of each id.
+  let ordered : Array[NodeId] = []
+  let mut i = moves.length() - 1
+  while i >= 0 {
+    let id = moves[i]
+    if last_move.get(id.value) == Some(i) && present.get(id.value) is Some(_) {
+      ordered.push(id)
+    }
+    i -= 1
+  }
+  for id in prev {
+    if present.get(id.value) is Some(_) && last_move.get(id.value) is None {
+      ordered.push(id)
+    }
+  }
   let filtered : Array[NodeId] = []
-  for id in stack {
-    if stack_index(drawn, id) >= 0 {
+  for id in ordered {
+    if drawn.get(id.value) is Some(_) {
       filtered.push(id)
     }
   }
-  filtered.rev()
+  filtered
 }
 
 ///|

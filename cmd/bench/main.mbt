@@ -28,6 +28,9 @@ fn try_mount(canvas : @driver.HtmlCanvasElement) -> @stage.Stage? {
 fn main {
   let n_raw = @driver.js_int_param("n")
   let n = if n_raw <= 0 { 1000 } else { n_raw }
+  // `?spread=1` lays the cards out as a wide board instead of piling them on
+  // a 5x4 spot grid, so the run separates draw-call cost from overdraw.
+  let spread = @driver.js_int_param("spread") != 0
   let frames = if n > 2000 { 60 } else { 240 }
   let t0 = @driver.perf_now()
   let doc = @driver.document()
@@ -54,8 +57,8 @@ fn main {
     el.set_attribute("class", "bench-card")
     el.set_text_content("card \{i}")
     canvas.append_child(el)
-    let col = (i % 5).to_double()
-    let row = (i / 5 % 4).to_double()
+    let col = (if spread { i % 40 } else { i % 5 }).to_double()
+    let row = (if spread { i / 40 % 40 } else { i / 5 % 4 }).to_double()
     let node = builder.html(
       @core.HtmlProps::make(
         size={ width: 140.0, height: 60.0, },
@@ -101,7 +104,7 @@ fn main {
     let avg = total / frames.to_double()
     let fps_est = (1000.0 / avg).min(60.0)
     @driver.console_log(
-      "bench n=\{n} frames=\{frames} draws/frame=\{n} avg_ms=\{avg} max_ms=\{max_ms} fps_est=\{fps_est} cold_ms=\{cold_ms}",
+      "bench n=\{n} spread=\{spread} frames=\{frames} draws/frame=\{n} avg_ms=\{avg} max_ms=\{max_ms} fps_est=\{fps_est} cold_ms=\{cold_ms}",
     )
     @driver.console_log("BENCH DONE")
   })
