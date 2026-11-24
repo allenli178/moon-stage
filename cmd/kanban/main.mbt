@@ -221,6 +221,52 @@ fn run_camera_selftest(board : Board) -> Unit {
 }
 
 ///|
+/// `?fit=1`: perturb the camera, fit all cards, assert every dest is inside
+/// the viewport, then reset and assert card0 is back at its scene position.
+fn run_fit_selftest(board : Board) -> Unit {
+  @driver.set_timeout(300, () => {
+    dispatch_pointer(board.canvas, "pointerdown", 600.0, 470.0, 2)
+    dispatch_pointer(board.canvas, "pointermove", 640.0, 495.0, 2)
+    dispatch_pointer(board.canvas, "pointerup", 640.0, 495.0, 2)
+    dispatch_wheel(board.canvas, 600.0, 470.0, -120.0)
+    fit_view(board)
+    let dpr = board.stage.viewport().dpr
+    let vp = board.stage.viewport().size
+    let mut inside = true
+    let mut count = 0
+    for id, _el in board.elements {
+      if board.handles.get(id) is Some(_) {
+        continue
+      }
+      let nid : @core.NodeId = { value: id, }
+      guard board.stage.dest_of(nid) is Some(dest) else { continue }
+      let css = dest.scaled_by(1.0 / dpr)
+      if css.x < -0.5 ||
+        css.y < -0.5 ||
+        css.x + css.width > vp.width + 0.5 ||
+        css.y + css.height > vp.height + 0.5 {
+        inside = false
+      }
+      count += 1
+    }
+    let fitted = board.zoom
+    reset_view(board)
+    let back = board.stage.dest_of({ value: 0, })
+    let reset_ok = match back {
+      Some(dest) =>
+        (dest.x / dpr - 30.0).abs() <= 0.5 && (dest.y / dpr - 20.0).abs() <= 0.5
+      None => false
+    }
+    let ok = inside && count >= 8 && fitted > 0.0 && reset_ok
+    board_log(
+      board,
+      "\{if ok { "FIT PASS" } else { "FIT FAIL" }}: cards=\{count} inside=\{inside} fit_zoom=\{fitted} reset_ok=\{reset_ok}",
+    )
+    board_log(board, "SELFTEST DONE")
+  })
+}
+
+///|
 fn main {
   let doc = @driver.document()
   guard doc.query_selector("#stage") is Some(stage_el) else {
@@ -239,6 +285,15 @@ fn main {
   // mount must succeed.
   guard mount_primary(canvas, diff_mode) is Some(board) else { return }
 
+  match doc.query_selector("#fit") {
+    Some(button) => button.set_onclick(() => fit_view(board))
+    None => ()
+  }
+  match doc.query_selector("#reset") {
+    Some(button) => button.set_onclick(() => reset_view(board))
+    None => ()
+  }
+
   if diff_mode {
     run_diff_mode(board, doc)
   } else if @driver.js_int_param("sizes") == 1 {
@@ -249,6 +304,8 @@ fn main {
     run_columns_selftest(board)
   } else if @driver.js_int_param("cam") == 1 {
     run_camera_selftest(board)
+  } else if @driver.js_int_param("fit") == 1 {
+    run_fit_selftest(board)
   } else if selftest_mode {
     schedule_selftest(board)
   } else if @driver.js_int_param("hit") == 1 {
@@ -587,6 +644,69 @@ fn zoom_camera(board : Board, x : Double, y : Double, delta_y : Double) -> Unit 
 }
 
 ///|
+/// Frames all cards: scene-space bounds are recovered from the current dests
+/// and the inverse camera, then the camera is rebuilt to fit the viewport
+/// with a 24px margin (zoom clamped to 0.4..1.4).
+fn fit_view(board : Board) -> Unit {
+  let dpr = board.stage.viewport().dpr
+  match board.stage.camera().inverse() {
+    None => ()
+    Some(inv) => {
+      let mut min_x = 1.0e9
+      let mut min_y = 1.0e9
+      let mut max_x = -1.0e9
+      let mut max_y = -1.0e9
+      let mut any = false
+      for id, _el in board.elements {
+        if board.handles.get(id) is Some(_) {
+          continue
+        }
+        let nid : @core.NodeId = { value: id, }
+        guard board.stage.dest_of(nid) is Some(dest) else { continue }
+        let css = dest.scaled_by(1.0 / dpr)
+        let scene = @geom.Rect::new(
+          x=css.x,
+          y=css.y,
+          width=css.width,
+          height=css.height,
+        ).transform_aabb(inv)
+        min_x = min_x.min(scene.x)
+        min_y = min_y.min(scene.y)
+        max_x = max_x.max(scene.x + scene.width)
+        max_y = max_y.max(scene.y + scene.height)
+        any = true
+      }
+      if !any {
+        return
+      }
+      let vp = board.stage.viewport().size
+      let margin = 24.0
+      let w = (max_x - min_x).max(1.0)
+      let h = (max_y - min_y).max(1.0)
+      let scale = (vp.width / (w + margin * 2.0))
+        .min(vp.height / (h + margin * 2.0))
+        .clamp(min=0.4, max=1.4)
+      let cx = (min_x + max_x) / 2.0
+      let cy = (min_y + max_y) / 2.0
+      board.stage.set_camera(
+        @geom.Mat3::translate(vp.width / 2.0, vp.height / 2.0)
+        .mul(@geom.Mat3::scale(scale, scale))
+        .mul(@geom.Mat3::translate(-cx, -cy)),
+      )
+      board.zoom = scale
+      board_log(board, "camera fit a=\{scale}")
+    }
+  }
+}
+
+///|
+fn reset_view(board : Board) -> Unit {
+  board.stage.set_camera(@geom.Mat3::identity())
+  board.zoom = 1.0
+  board_log(board, "camera reset")
+}
+
+///|
 fn wire_interactions(board : Board) -> Unit {
   let canvas = board.canvas
   canvas.suppress_context_menu()
@@ -736,6 +856,11 @@ fn wire_interactions(board : Board) -> Unit {
       board.selected = selected
       board_apply_selection_highlight(board)
       board_log(board, "band: selected=\{selected.length()}")
+    }
+  })
+  canvas.set_ondblclick((x, y) => {
+    if board.stage.hit_test({ x, y, }) is None {
+      fit_view(board)
     }
   })
   canvas.set_onwheel((x, y, delta_y) => {

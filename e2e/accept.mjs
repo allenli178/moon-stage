@@ -200,6 +200,14 @@ const canvasChecks = [
         },
       ],
       [
+        'kanban fit/reset view (I16)',
+        async () => {
+          await navigate(`${BASE}/cmd/kanban/index.html?fit=1`, 900)
+          await waitFor(['FIT PASS', 'SELFTEST DONE'])
+          return 'fit frames all cards, reset restores origin'
+        },
+      ],
+      [
         'camera pan + zoom (I10)',
         async () => {
           await navigate(`${BASE}/cmd/camera/index.html?selftest=1`, 900)

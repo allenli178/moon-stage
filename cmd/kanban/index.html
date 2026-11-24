@@ -105,6 +105,20 @@
         max-width: 680px;
         overflow-wrap: anywhere;
       }
+      button {
+        font: 13px system-ui, sans-serif;
+        padding: 4px 10px;
+        margin-right: 6px;
+        border: 1px solid #c8d2e4;
+        border-radius: 6px;
+        background: #fff;
+        color: #35507f;
+        cursor: pointer;
+      }
+      .hint {
+        font: 12px system-ui, sans-serif;
+        color: #777;
+      }
       code {
         background: #eee;
         padding: 1px 5px;
@@ -120,6 +134,11 @@
       empty canvas for a rubber band; wheel to scale. The inputs are real —
       <strong>type into them, focus them, and hit Ctrl+F to find
       "scheduler"</strong>.
+    </p>
+    <p>
+      <button id="fit">Fit view</button>
+      <button id="reset">Reset view</button>
+      <span class="hint">right-drag pans · wheel on empty space zooms · double-click empty space fits</span>
     </p>
     <div id="board-wrap">
       <canvas id="stage" content="drawable">

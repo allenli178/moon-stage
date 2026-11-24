@@ -143,3 +143,21 @@ pub extern "js" fn HtmlCanvasElement::suppress_context_menu(
   self : Self,
 ) -> Unit =
   #| (c) => c.addEventListener('contextmenu', (e) => e.preventDefault())
+
+///|
+/// Double-click on the canvas with canvas-relative CSS coordinates.
+#borrow(self, f)
+pub extern "js" fn HtmlCanvasElement::set_ondblclick(
+  self : Self,
+  f : (Double, Double) -> Unit,
+) -> Unit =
+  #| (c, f) => {
+  #|   const rel = (e) => {
+  #|     const r = c.getBoundingClientRect()
+  #|     return [e.clientX - r.left - c.clientLeft, e.clientY - r.top - c.clientTop]
+  #|   }
+  #|   c.addEventListener('dblclick', (e) => {
+  #|     const [x, y] = rel(e)
+  #|     f(x, y)
+  #|   })
+  #| }

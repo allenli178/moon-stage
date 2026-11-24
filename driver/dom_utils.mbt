@@ -156,3 +156,9 @@ pub extern "js" fn Element::computed_style(
   prop : String,
 ) -> String =
   #| (el, prop) => getComputedStyle(el).getPropertyValue(prop) ?? ''
+
+///|
+/// Click handler on any element (toolbar buttons in the demos).
+#borrow(self, f)
+pub extern "js" fn Element::set_onclick(self : Self, f : () -> Unit) -> Unit =
+  #| (el, f) => el.addEventListener('click', () => f())

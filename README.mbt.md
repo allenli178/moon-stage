@@ -176,6 +176,7 @@ stage.set_props(id~, props~)            // drag/scale hot path (O(1))
 stage.set_props_many(updates)           // group drag: one repaint
 stage.set_camera(m)                     // pan/zoom the whole scene
 stage.set_group_transform(gid, m)       // move a named column/panel
+// fit/reset are demo-level math over Stage::dest_of + Stage::set_camera
 stage.hit_test({ x, y })                // local hit model (front-most first, quad-aware)
 stage.unmount()                         // disconnect observers + paint handler
 ```
@@ -199,7 +200,7 @@ from that element while the event still bubbles to the canvas.
 | drag | `moon build --target js cmd/drag` | pointer drag + wheel scale, scripted selftest |
 | fallback | `moon build --target js cmd/fallback` | `mount_any` canvas/overlay switch; `?backend=overlay` forces the DOM runner, `?selftest=1` drags card0, `?clip=1` checks clip parity |
 | camera | `moon build --target js cmd/camera` | pan/zoom camera, zoom-at-cursor, named column group, clip group; `?selftest=1` `?group=1` `?clip=1` |
-| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, card/column drag, camera pan+zoom, Ctrl+F; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` `?columns=1` `?cam=1` |
+| kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, card/column drag, camera pan+zoom+fit, Ctrl+F; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` `?columns=1` `?cam=1` `?fit=1` |
 | bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
 
@@ -226,6 +227,7 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 | I13 | overlay clip: element-local `clip-path` polygon and clipped hit testing | headless Chrome 158 (`fallback/?backend=overlay&clip=1`) — PASS |
 | I14 | column header drag moves its named group only | headless Chrome 158 (`kanban/?columns=1`) — PASS |
 | I15 | right-drag pan + cursor-anchored zoom in the real board | headless Chrome 158 (`kanban/?cam=1`) — PASS |
+| I16 | fit frames every card inside the viewport; reset restores the origin | headless Chrome 158 (`kanban/?fit=1`) — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a

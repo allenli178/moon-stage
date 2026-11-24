@@ -45,6 +45,7 @@ HTML-in-Canvas 封装：把真实 DOM（可输入、可选中、可 Ctrl+F、可
 - I13 overlay 裁剪：元素局部 `clip-path` 多边形 + 裁剪内外的命中差异。
 - I14 kanban 列头拖拽：整列移动 40px，另一列不动。
 - I15 kanban 相机：右键拖拽平移 (40,25)，空白处滚轮 1.1x 缩放且锚点稳定。
+- I16 适配/复位：扰动相机后一键 fit 使 8 张卡全部落入视口，reset 回到原点。
 - preserveHitTestOrder 命中栈由纯函数 `hit_stack_next` 建模（保留槽位 /
   重新压栈 / 清除），canvas 与 overlay 各自按自身语义命中。
 - `e2e/accept.mjs` 一条命令跑完全部验收（无 API 时跳过 canvas 项、仍跑
