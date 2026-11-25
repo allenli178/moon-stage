@@ -11,7 +11,7 @@
 
 name = "allenli178/moon-stage"
 
-version = "0.1.0"
+version = "0.2.0"
 
 readme = "README.mbt.md"
 
@@ -19,8 +19,8 @@ repository = "https://gitcode.com/allenli178/moon-stage"
 
 license = "Apache-2.0"
 
-keywords = [ "html-in-canvas", "canvas", "scene-graph", "webgpu", "ui" ]
+keywords = [ "html-in-canvas", "canvas", "scene-graph", "webgpu", "ui", "path" ]
 
 preferred_target = "js"
 
-description = "Type-safe HTML-in-Canvas scene graph for MoonBit: pure scheduler with camera, named groups, clipping, visibility and opacity; canvas and DOM-overlay runners"
+description = "Type-safe HTML-in-Canvas scene graph for MoonBit: pure scheduler with camera, named groups, clipping, visibility, opacity, path drawing and viewport culling; canvas and DOM-overlay runners"

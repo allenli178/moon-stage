@@ -5,6 +5,12 @@ This is a [MoonBit](https://docs.moonbitlang.com) project.
 You can browse and install extra skills here:
 <https://github.com/moonbitlang/skills>
 
+## Project context
+
+Before making changes, read `docs/AGENT_BRIEF.md` for the package architecture,
+coordinate/rendering semantics, current boundaries, verification commands and
+the development roadmap.
+
 ## Project Structure
 
 - MoonBit packages are organized per directory; each directory contains a

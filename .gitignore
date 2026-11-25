@@ -15,5 +15,6 @@ cmd/glass/glass.js
 cmd/fallback/fallback.js
 cmd/camera/camera.js
 cmd/whiteboard/whiteboard.js
+cmd/paths/paths.js
 ci-chrome.log
 ci-http.log
