@@ -1,4 +1,95 @@
 ///|
+/// Stroke appearance for `StrokePath`. Mirrors the Canvas2D stroke state so a
+/// runner can apply it directly; `dash` empty means a solid line.
+#derive(Debug)
+pub(all) struct PathStrokeStyle {
+  color : String
+  line_width : Double
+  /// Dash / gap lengths in CSS pixels; empty = solid.
+  dash : Array[Double]
+  /// `"butt" | "round" | "square"`.
+  line_cap : String
+  /// `"miter" | "round" | "bevel"`.
+  line_join : String
+}
+
+///|
+pub fn PathStrokeStyle::make(
+  color~ : String,
+  line_width~ : Double = 1.0,
+  dash~ : Array[Double] = [],
+  line_cap~ : String = "butt",
+  line_join~ : String = "miter",
+) -> PathStrokeStyle {
+  // Copy the dash pattern: a style is handed to the scene and may outlive the
+  // caller's array. Sharing it means a later mutation silently changes a style
+  // that was already submitted.
+  let owned : Array[Double] = []
+  for d in dash {
+    owned.push(d)
+  }
+  { color, line_width, dash: owned, line_cap, line_join, }
+}
+
+///|
+/// Fill appearance for `FillPath`.
+#derive(Debug)
+pub(all) struct PathFillStyle {
+  color : String
+}
+
+///|
+pub fn PathFillStyle::make(color~ : String) -> PathFillStyle {
+  { color, }
+}
+
+///|
+/// Stroke or fill, so a caller can keep one path list with mixed styles
+/// (`Scene::set_paths`).
+#derive(Debug)
+pub(all) enum PathStyle {
+  Stroke(PathStrokeStyle)
+  Fill(PathFillStyle)
+}
+
+///|
+/// A path contributed to the scene, painted alongside the root children in
+/// `z` order. `m` maps the path's local space to scene space (the camera is
+/// applied by the scheduler), matching how `HtmlProps.transform` works for
+/// elements.
+///
+/// Paths live at the root level by design: `SceneNode` is a frozen 0.1 shape,
+/// so adding a path variant would break exhaustive matches in user code. To
+/// place a path inside a group, fold the group transform into `m`.
+#derive(Debug)
+pub(all) struct ScenePath {
+  z : Double
+  m : @geom.Mat3
+  path : @geom.Path
+  style : PathStyle
+}
+
+///|
+pub fn ScenePath::stroke(
+  path~ : @geom.Path,
+  style~ : PathStrokeStyle,
+  m~ : @geom.Mat3 = @geom.Mat3::identity(),
+  z~ : Double = 0.0,
+) -> ScenePath {
+  { z, m, path, style: PathStyle::Stroke(style), }
+}
+
+///|
+pub fn ScenePath::fill(
+  path~ : @geom.Path,
+  style~ : PathFillStyle,
+  m~ : @geom.Mat3 = @geom.Mat3::identity(),
+  z~ : Double = 0.0,
+) -> ScenePath {
+  { z, m, path, style: PathStyle::Fill(style), }
+}
+
+///|
 /// One unit of per-frame work emitted by `Scene::plan_paint`. Pure data:
 /// runners (real canvas / DOM overlay fallback) execute plans without
 /// inspecting the scene, which is what makes the scheduler property-testable.
@@ -47,6 +138,14 @@ pub(all) enum PlanOp {
   PushOpacity(alpha~ : Double)
   /// Pops the most recent opacity (balanced with `PushOpacity`).
   PopOpacity
+  /// Strokes a path. `m` maps the path's local space to canvas CSS pixels;
+  /// the runner applies it as the context transform (times `dpr`) and resets
+  /// afterwards, exactly like `DrawElementTransformed`. Paths paint inside the
+  /// active clip/opacity stack and never enter `hit_stack` (they are not
+  /// elements).
+  StrokePath(m~ : @geom.Mat3, path~ : @geom.Path, style~ : PathStrokeStyle)
+  /// Fills a path; same coordinate and stacking rules as `StrokePath`.
+  FillPath(m~ : @geom.Mat3, path~ : @geom.Path, style~ : PathFillStyle)
 }
 
 ///|
@@ -99,6 +198,69 @@ pub fn PlanOp::approx_eq(
     (PushOpacity(alpha~), PushOpacity(alpha=alpha2)) =>
       (alpha - alpha2).abs() <= eps
     (PopOpacity, PopOpacity) => true
+    (StrokePath(m~, path~, style~), StrokePath(m=m2, path=path2, style=style2)) =>
+      m.approx_eq(m2, eps~) &&
+      path.approx_eq(path2, eps~) &&
+      style.approx_eq(style2, eps~)
+    (FillPath(m~, path~, style~), FillPath(m=m2, path=path2, style=style2)) =>
+      m.approx_eq(m2, eps~) &&
+      path.approx_eq(path2, eps~) &&
+      style.approx_eq(style2, eps~)
+    (_, _) => false
+  }
+}
+
+///|
+/// Structural comparison of stroke styles. `dash` compares element-wise, so a
+/// changed dash pattern counts as a different op (it changes the pixels).
+pub fn PathStrokeStyle::approx_eq(
+  self : Self,
+  other : PathStrokeStyle,
+  eps~ : Double = 1.0e-9,
+) -> Bool {
+  if self.color != other.color {
+    return false
+  }
+  if (self.line_width - other.line_width).abs() > eps {
+    return false
+  }
+  if self.line_cap != other.line_cap {
+    return false
+  }
+  if self.line_join != other.line_join {
+    return false
+  }
+  if self.dash.length() != other.dash.length() {
+    return false
+  }
+  for i, d in self.dash {
+    if (d - other.dash[i]).abs() > eps {
+      return false
+    }
+  }
+  true
+}
+
+///|
+pub fn PathFillStyle::approx_eq(
+  self : Self,
+  other : PathFillStyle,
+  eps~ : Double = 1.0e-9,
+) -> Bool {
+  let _ = eps
+  self.color == other.color
+}
+
+///|
+/// Structural comparison of a whole path op style.
+pub fn PathStyle::approx_eq(
+  self : Self,
+  other : PathStyle,
+  eps~ : Double = 1.0e-9,
+) -> Bool {
+  match (self, other) {
+    (Stroke(a), Stroke(b)) => a.approx_eq(b, eps~)
+    (Fill(a), Fill(b)) => a.approx_eq(b, eps~)
     (_, _) => false
   }
 }

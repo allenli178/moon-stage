@@ -37,6 +37,31 @@ pub fn PaintPlan::approx_eq(Self, Self, eps? : Double) -> Bool
 pub fn PaintPlan::draw_order(Self) -> Array[NodeId]
 
 #derive(@debug.Debug)
+pub(all) struct PathFillStyle {
+  color : String
+}
+pub fn PathFillStyle::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn PathFillStyle::make(color~ : String) -> Self
+
+#derive(@debug.Debug)
+pub(all) struct PathStrokeStyle {
+  color : String
+  line_width : Double
+  dash : Array[Double]
+  line_cap : String
+  line_join : String
+}
+pub fn PathStrokeStyle::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn PathStrokeStyle::make(color~ : String, line_width? : Double, dash? : Array[Double], line_cap? : String, line_join? : String) -> Self
+
+#derive(@debug.Debug)
+pub(all) enum PathStyle {
+  Stroke(PathStrokeStyle)
+  Fill(PathFillStyle)
+}
+pub fn PathStyle::approx_eq(Self, Self, eps? : Double) -> Bool
+
+#derive(@debug.Debug)
 pub(all) enum PlanOp {
   DrawElement(id~ : NodeId, dest~ : @geom.Rect, src~ : @geom.Rect?, preserve_geometry~ : Bool)
   DrawElementTransformed(id~ : NodeId, m~ : @geom.Mat3, size~ : @geom.Size, preserve_geometry~ : Bool)
@@ -46,6 +71,8 @@ pub(all) enum PlanOp {
   PopClip
   PushOpacity(alpha~ : Double)
   PopOpacity
+  StrokePath(m~ : @geom.Mat3, path~ : @geom.Path, style~ : PathStrokeStyle)
+  FillPath(m~ : @geom.Mat3, path~ : @geom.Path, style~ : PathFillStyle)
 }
 pub fn PlanOp::approx_eq(Self, Self, eps? : Double) -> Bool
 
@@ -54,15 +81,19 @@ pub struct Scene {
   // private fields
 }
 pub fn Scene::camera(Self) -> @geom.Mat3
+pub fn Scene::cull_margin(Self) -> Double?
 pub fn Scene::new(root~ : SceneNode) -> Self
+pub fn Scene::paths(Self) -> Array[ScenePath]
 pub fn Scene::plan_paint(Self, Viewport) -> PaintPlan
 pub fn Scene::props(Self, NodeId) -> HtmlProps?
 pub fn Scene::replace_group(Self, NodeId, @geom.Mat3) -> Bool
 pub fn Scene::replace_props(Self, NodeId, HtmlProps) -> Bool
 pub fn Scene::replace_props_many(Self, Array[(NodeId, HtmlProps)]) -> Int32
 pub fn Scene::set_camera(Self, @geom.Mat3) -> Unit
+pub fn Scene::set_cull(Self, Double?) -> Unit
 pub fn Scene::set_group_opacity(Self, NodeId, Double) -> Bool
 pub fn Scene::set_group_visible(Self, NodeId, Bool) -> Bool
+pub fn Scene::set_paths(Self, Array[ScenePath]) -> Unit
 pub fn Scene::size(Self) -> Int32
 
 #derive(@debug.Debug)
@@ -84,6 +115,16 @@ pub(all) enum SceneNode {
 }
 pub fn SceneNode::count_html(Self) -> Int32
 pub fn SceneNode::id(Self) -> NodeId?
+
+#derive(@debug.Debug)
+pub(all) struct ScenePath {
+  z : Double
+  m : @geom.Mat3
+  path : @geom.Path
+  style : PathStyle
+}
+pub fn ScenePath::fill(path~ : @geom.Path, style~ : PathFillStyle, m? : @geom.Mat3, z? : Double) -> Self
+pub fn ScenePath::stroke(path~ : @geom.Path, style~ : PathStrokeStyle, m? : @geom.Mat3, z? : Double) -> Self
 
 #derive(@debug.Debug)
 pub(all) struct Viewport {

@@ -104,7 +104,14 @@ pub fn hit_stack_next(
         present.remove(id.value)
         last_move.remove(id.value)
       }
-      PushClip(..) | PopClip | PushOpacity(..) | PopOpacity => ()
+      // Paths paint under the clip/opacity stack but are not elements: they
+      // never occupy a hit-test slot.
+      PushClip(..)
+      | PopClip
+      | PushOpacity(..)
+      | PopOpacity
+      | StrokePath(..)
+      | FillPath(..) => ()
     }
   }
   // Front-most first: moved ids in reverse move order, then untouched ids in
@@ -145,6 +152,14 @@ priv struct FlattenCtx {
   opacity : Map[Int32, Double]
   /// Filled with every id drawn by this plan.
   drawn : Map[Int32, Unit]
+  /// Viewport rect expanded by the cull margin, in canvas CSS pixels.
+  /// `None` disables culling (0.1 behaviour).
+  cull : @geom.Rect?
+  /// Ids culled by the previous plan: a leaf that reappears is treated as
+  /// dirty so its geometry is re-emitted rather than assumed current.
+  culled_before : Map[Int32, Unit]
+  /// Filled with the ids culled by this plan.
+  culled : Map[Int32, Unit]
 }
 
 ///|
@@ -202,7 +217,25 @@ fn flatten(
         origin={ x: 0.0, y: 0.0, },
         size=props.size,
       )
-      let dirty = ctx.all_dirty || ctx.node_dirty.contains(id.value)
+      let aabb = border.transform_aabb(m)
+      // Culling: skip leaves whose scene AABB misses the expanded viewport.
+      // Using the AABB (not the rotated quad) keeps the test conservative, so
+      // culling can never drop a pixel that the full plan would have drawn.
+      let visible = match ctx.cull {
+        Some(view) => aabb.intersects_inclusive(view)
+        None => true
+      }
+      if !visible {
+        ctx.culled[id.value] = ()
+        return
+      }
+      // A leaf that was culled last frame comes back with no browser geometry,
+      // so force the explicit `UpdateGeometry` path that `preserve_hit_order`
+      // and clip nodes rely on.
+      let reappeared = ctx.culled_before.contains(id.value)
+      let dirty = ctx.all_dirty ||
+        reappeared ||
+        ctx.node_dirty.contains(id.value)
       if dirty && (props.preserve_hit_order || props.clip is Some(_)) {
         ops.push(
           UpdateGeometry(
@@ -218,7 +251,7 @@ fn flatten(
         ops.push(
           DrawElement(
             id~,
-            dest=border.transform_aabb(m).scaled_by(ctx.dpr),
+            dest=aabb.scaled_by(ctx.dpr),
             src=None,
             preserve_geometry=props.preserve_hit_order,
           ),
@@ -292,6 +325,181 @@ fn flatten(
 }
 
 ///|
+/// Builds the cull rect for `margin` over `viewport` (canvas CSS pixels).
+fn cull_rect(viewport : Viewport, margin : Double) -> @geom.Rect {
+  @geom.Rect::new(
+    x=-margin,
+    y=-margin,
+    width=viewport.size.width + margin * 2.0,
+    height=viewport.size.height + margin * 2.0,
+  )
+}
+
+///|
+/// Whether the viewport differs enough from `previous` to matter for culling.
+/// Only the CSS size changes which leaves are visible; `dpr` alone changes
+/// device-pixel destinations, which every draw recomputes anyway.
+fn viewport_changed(previous : Viewport?, current : Viewport) -> Bool {
+  match previous {
+    None => true
+    Some(prev) =>
+      (prev.size.width - current.size.width).abs() > 0.5 ||
+      (prev.size.height - current.size.height).abs() > 0.5
+  }
+}
+
+///|
+/// Recursively emits the root children and the root path list in `z` order.
+/// Paths and element subtrees share one ordering pass so a grid drawn at
+/// `z=-1` cannot end up above a card at `z=0`, which `flatten` alone cannot
+/// express (paths are not children of the root group).
+fn flatten_root(
+  root : SceneNode,
+  camera : @geom.Mat3,
+  paths : Array[ScenePath],
+  ctx : FlattenCtx,
+  ops : Array[PlanOp],
+) -> Unit {
+  match root {
+    Group(id~, m~, children~) => {
+      if group_is_hidden(id, ctx) {
+        return
+      }
+      let m = match id {
+        Some(gid) =>
+          match ctx.group_overrides.get(gid.value) {
+            Some(overridden) => overridden
+            None => m
+          }
+        None => m
+      }
+      let base = camera.mul(m)
+      let alpha = group_alpha(id, ctx)
+      let faded = (alpha - 1.0).abs() > 1.0e-9
+      if faded {
+        ops.push(PushOpacity(alpha~))
+      }
+      interleave(children, base, paths, camera, ctx, ops)
+      if faded {
+        ops.push(PopOpacity)
+      }
+    }
+    Clip(id~, m~, rect~, children~) => {
+      if group_is_hidden(id, ctx) {
+        return
+      }
+      let m = match id {
+        Some(gid) =>
+          match ctx.group_overrides.get(gid.value) {
+            Some(overridden) => overridden
+            None => m
+          }
+        None => m
+      }
+      let base = camera.mul(m)
+      ops.push(PushClip(m=base, rect~))
+      let alpha = group_alpha(id, ctx)
+      let faded = (alpha - 1.0).abs() > 1.0e-9
+      if faded {
+        ops.push(PushOpacity(alpha~))
+      }
+      interleave(children, base, paths, camera, ctx, ops)
+      if faded {
+        ops.push(PopOpacity)
+      }
+      ops.push(PopClip)
+    }
+    Html(..) => {
+      flatten(root, camera, ctx, ops)
+      // The root leaf has no `z` of its own to interleave against, so paths
+      // follow it, still in their own z order.
+      for entry in paths_sorted(paths) {
+        push_path_op(entry, camera, ops)
+      }
+    }
+  }
+}
+
+///|
+/// Stable z-order of the path list. Same shape as `z_sorted`: the insertion
+/// index is folded into the key because `Array::sort_by` is not stable, so
+/// two paths at equal `z` keep the order the caller supplied.
+fn paths_sorted(paths : Array[ScenePath]) -> Array[ScenePath] {
+  let keyed : Array[(Double, Int32, ScenePath)] = []
+  for i, entry in paths {
+    keyed.push((entry.z, i, entry))
+  }
+  keyed.sort_by((a, b) => {
+    let c = a.0.compare(b.0)
+    if c == 0 {
+      a.1.compare(b.1)
+    } else {
+      c
+    }
+  })
+  let out : Array[ScenePath] = []
+  for entry in keyed {
+    out.push(entry.2)
+  }
+  out
+}
+
+///|
+/// Emits the root children and the path list in `z` order. Paths are not
+/// children of the root group, so `flatten` alone cannot express "grid at
+/// z=-1 below the cards": this pass merges both sequences.
+///
+/// Tie-break at equal `z`: children keep document order and win, so an
+/// element-only scene draws in exactly the 0.1 order.
+fn interleave(
+  children : Array[SceneNode],
+  base : @geom.Mat3,
+  paths : Array[ScenePath],
+  camera : @geom.Mat3,
+  ctx : FlattenCtx,
+  ops : Array[PlanOp],
+) -> Unit {
+  let kids = z_sorted(children, ctx.overrides)
+  let sorted_paths = paths_sorted(paths)
+  let mut ki = 0
+  let mut pi = 0
+  while ki < kids.length() || pi < sorted_paths.length() {
+    let take_path = if ki >= kids.length() {
+      true
+    } else if pi >= sorted_paths.length() {
+      false
+    } else {
+      let kid_z = node_z(kids[ki], ctx.overrides)
+      let path_z = sorted_paths[pi].z
+      path_z < kid_z
+    }
+    if take_path {
+      push_path_op(sorted_paths[pi], camera, ops)
+      pi += 1
+    } else {
+      flatten(kids[ki], base, ctx, ops)
+      ki += 1
+    }
+  }
+}
+
+///|
+/// Emits the plan op for one `ScenePath`, prefixing the camera so paths live
+/// in the same scene space as elements.
+fn push_path_op(
+  entry : ScenePath,
+  camera : @geom.Mat3,
+  ops : Array[PlanOp],
+) -> Unit {
+  match entry.style {
+    Stroke(style) =>
+      ops.push(StrokePath(m=camera.mul(entry.m), path=entry.path, style~))
+    Fill(style) =>
+      ops.push(FillPath(m=camera.mul(entry.m), path=entry.path, style~))
+  }
+}
+
+///|
 /// Schedules one frame: scene + viewport -> `PaintPlan`. Pure w.r.t. the
 /// outside world; the only mutation is consuming the dirty set, so the same
 /// scene + dirty state always produces the same plan (property I1).
@@ -299,23 +507,41 @@ fn flatten(
 /// `hit_stack` models the canvas hit-test stack (`hit_stack_next`): auto
 /// geometry pushes each drawn element to the top, `preserve_hit_order` keeps
 /// an existing slot, and hidden/cleared ids drop out.
+///
+/// Root paths (`set_paths`) interleave with the root children by `z`. With
+/// `set_cull` enabled, leaves whose AABB misses the expanded viewport emit no
+/// ops; with it disabled (default) the output is identical to 0.1 apart from
+/// path ops, which are empty unless the caller sets paths.
 pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
   let ops : Array[PlanOp] = []
   let drawn : Map[Int32, Unit] = Map([])
+  let culled : Map[Int32, Unit] = Map([])
+  let cull = match self.cull_margin {
+    Some(margin) => Some(cull_rect(viewport, margin))
+    None => None
+  }
+  // A viewport change moves the cull window, so newly visible leaves must not
+  // inherit "clean, nothing to do" state from the previous plan.
+  let all_dirty = self.all_dirty ||
+    (cull is Some(_) && viewport_changed(self.last_viewport, viewport))
   let ctx : FlattenCtx = {
     dpr: viewport.dpr,
-    all_dirty: self.all_dirty,
+    all_dirty,
     node_dirty: self.node_dirty,
     overrides: self.props_override,
     group_overrides: self.group_override,
     hidden: self.hidden_groups,
     opacity: self.group_opacity,
     drawn,
+    cull,
+    culled_before: self.culled,
+    culled,
   }
   // The camera prefixes the whole scene: scene space -> canvas CSS space.
-  flatten(self.root, self.camera, ctx, ops)
-  // Elements that vanished (hidden subtree): drop the browser geometry the
-  // previous plan left behind, so the hit stack and a11y stop seeing them.
+  flatten_root(self.root, self.camera, self.paths, ctx, ops)
+  // Elements that vanished (hidden subtree or culled): drop the browser
+  // geometry the previous plan left behind, so the hit stack and a11y stop
+  // seeing them. Paths and re-shown subtrees both land here.
   for id, _unit in self.drawn {
     if drawn.get(id) is None {
       ops.push(ClearGeometry(id={ value: id, }))
@@ -324,6 +550,8 @@ pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
   let hit_stack = hit_stack_next(self.hit_stack, ops)
   self.hit_stack = hit_stack
   self.drawn = drawn
+  self.culled = culled
+  self.last_viewport = Some(viewport)
   self.all_dirty = false
   self.node_dirty = Map([])
   { ops, hit_stack, }

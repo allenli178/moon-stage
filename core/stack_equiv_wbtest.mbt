@@ -62,7 +62,12 @@ fn ref_hit_stack_next(
         }
         stack = out
       }
-      PushClip(..) | PopClip | PushOpacity(..) | PopOpacity => ()
+      PushClip(..)
+      | PopClip
+      | PushOpacity(..)
+      | PopOpacity
+      | StrokePath(..)
+      | FillPath(..) => ()
     }
   }
   let filtered : Array[NodeId] = []

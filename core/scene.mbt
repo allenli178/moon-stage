@@ -114,6 +114,18 @@ pub struct Scene {
   /// Element ids drawn by the previous plan, so hiding a subtree can clear
   /// the geometry the browser still holds for it.
   priv mut drawn : Map[Int32, Unit]
+  /// Root-level paths (`set_paths`), merged with the root children by `z`.
+  priv mut paths : Array[ScenePath]
+  /// Viewport cull margin in CSS pixels; `None` disables culling entirely,
+  /// which keeps 0.1 behaviour byte-for-byte.
+  priv mut cull_margin : Double?
+  /// Element ids culled by the previous plan. A leaf that reappears must be
+  /// treated as dirty so its geometry (`preserve_hit_order`, `clip`, a11y)
+  /// is re-emitted instead of assumed unchanged.
+  priv mut culled : Map[Int32, Unit]
+  /// Viewport of the previous plan, so a resize/zoom can mark the scene dirty
+  /// when culling is on (otherwise newly visible leaves stay un-drawn).
+  priv mut last_viewport : Viewport?
 }
 
 ///|
@@ -162,6 +174,10 @@ pub fn Scene::new(root~ : SceneNode) -> Scene {
     hidden_groups: Map([]),
     group_opacity: Map([]),
     drawn: Map([]),
+    paths: [],
+    cull_margin: None,
+    culled: Map([]),
+    last_viewport: None,
   }
 }
 
@@ -280,4 +296,61 @@ pub fn Scene::props(self : Self, id : NodeId) -> HtmlProps? {
     Some(props) => Some(props)
     None => self.base_props.get(id.value)
   }
+}
+
+///|
+/// Replaces the root-level path list (`ScenePath`). Paths paint interleaved
+/// with the root children according to `z`, under the scene camera, so a
+/// node editor can draw its grid and edges from the same plan that positions
+/// the DOM nodes.
+///
+/// Paths stay at the root by design: `SceneNode` is a frozen 0.1 shape and a
+/// new variant would break exhaustive matches in user code. Fold a group's
+/// transform into `ScenePath.m` to place a path inside it.
+///
+/// Marks the scene dirty because every path contributes ops to the next plan.
+pub fn Scene::set_paths(self : Self, paths : Array[ScenePath]) -> Unit {
+  // Take a copy: the scene keeps this list across frames, and callers commonly
+  // build it from a reusable buffer. Aliasing would let a later mutation change
+  // a plan that was already scheduled.
+  let owned : Array[ScenePath] = []
+  for entry in paths {
+    owned.push(entry)
+  }
+  self.paths = owned
+  self.all_dirty = true
+}
+
+///|
+/// The current root-level path list.
+pub fn Scene::paths(self : Self) -> Array[ScenePath] {
+  self.paths
+}
+
+///|
+/// Enables viewport culling with a margin in CSS pixels, or disables it with
+/// `None` (the default).
+///
+/// With culling on, an `Html` leaf whose scene AABB misses the viewport
+/// expanded by `margin` emits no draw op. Because such a leaf also drops out
+/// of the drawn set, the existing teardown path runs `ClearGeometry` and the
+/// hit stack forgets it — no extra bookkeeping per frame.
+///
+/// `margin` buys hysteresis: panning by less than the margin does not flip
+/// membership, which keeps a continuous gesture from re-binding elements
+/// every pointer move. 64-200 px is a sensible range for a pan/zoom canvas.
+///
+/// Negative or NaN margins disable culling (treated as `None`).
+pub fn Scene::set_cull(self : Self, margin : Double?) -> Unit {
+  self.cull_margin = match margin {
+    Some(m) => if m.is_nan() || m < 0.0 { None } else { Some(m) }
+    None => None
+  }
+  self.all_dirty = true
+}
+
+///|
+/// The current cull margin (`None` when culling is off).
+pub fn Scene::cull_margin(self : Self) -> Double? {
+  self.cull_margin
 }
