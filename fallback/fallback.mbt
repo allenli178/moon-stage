@@ -31,6 +31,11 @@ pub struct OverlayStage {
   /// Shared border-box observer, mirroring the canvas stage.
   priv mut sizes_ro : @driver.ElementSizeObserver?
   priv mut size_repaint_pending : Bool
+  /// Band canvases created by the last plan, one per run of consecutive path
+  /// ops. Reused across frames and trimmed when a frame needs fewer.
+  priv mut bands : Array[@driver.HtmlCanvasElement]
+  /// How many bands the current frame used, so leftovers can be hidden.
+  priv mut bands_used : Int32
 }
 
 ///|
@@ -66,6 +71,8 @@ pub fn OverlayStage::mount(
     overlay_rect: None,
     sizes_ro: None,
     size_repaint_pending: false,
+    bands: [],
+    bands_used: 0,
   }
   let ro = @driver.observe_element_sizes((id_value, w, h) => {
     stage.on_element_size(id_value, w, h)
@@ -81,6 +88,7 @@ pub fn OverlayStage::unmount(self : Self) -> Unit {
     Some(ro) => ro.disconnect()
     None => ()
   }
+  self.drop_bands()
 }
 
 ///|
@@ -167,9 +175,18 @@ fn OverlayStage::repaint(self : Self) -> Unit {
   let opacity_stack : Map[Int32, Double] = Map([])
   let mut opacity_depth = 0
   let mut order = 0
+  // Paths paint on band canvases interleaved with the cards, so a run of
+  // consecutive path ops becomes one canvas whose z-index sits between the
+  // cards around it. The alternative — one canvas per path — would multiply
+  // compositor layers on a dense graph.
+  let pending : Array[@core.ScenePath] = []
+  let pending_clips : Array[Array[(@geom.Mat3, @geom.Rect)]] = []
+  let pending_alphas : Array[Double] = []
+  self.bands_used = 0
   for op in plan.ops {
     match op {
       @core.DrawElement(id~, dest~, src=_, preserve_geometry=_) => {
+        order = self.flush_band(pending, pending_clips, pending_alphas, order)
         guard self.elements.get(id.value) is Some(el) else { continue }
         guard self.natural.get(id.value) is Some(nat) else { continue }
         let sx = if nat.width > 0.0 { dest.width / nat.width } else { 1.0 }
@@ -192,6 +209,7 @@ fn OverlayStage::repaint(self : Self) -> Unit {
         order += 1
       }
       @core.DrawElementTransformed(id~, m~, size~, preserve_geometry=_) => {
+        order = self.flush_band(pending, pending_clips, pending_alphas, order)
         guard self.elements.get(id.value) is Some(el) else { continue }
         guard self.natural.get(id.value) is Some(nat) else { continue }
         let sx = if nat.width > 0.0 { size.width / nat.width } else { 1.0 }
@@ -228,8 +246,20 @@ fn OverlayStage::repaint(self : Self) -> Unit {
       @core.PopOpacity => if opacity_depth > 0 { opacity_depth -= 1 }
       @core.UpdateGeometry(..) => ()
       @core.ClearGeometry(..) => ()
+      @core.StrokePath(m~, path~, style~) => {
+        pending.push(@core.ScenePath::stroke(path~, style~, m~, z=0.0))
+        pending_clips.push(clip_snapshot(clip_stack, clip_depth))
+        pending_alphas.push(opacity_product(opacity_stack, opacity_depth))
+      }
+      @core.FillPath(m~, path~, style~) => {
+        pending.push(@core.ScenePath::fill(path~, style~, m~, z=0.0))
+        pending_clips.push(clip_snapshot(clip_stack, clip_depth))
+        pending_alphas.push(opacity_product(opacity_stack, opacity_depth))
+      }
     }
   }
+  let _ = self.flush_band(pending, pending_clips, pending_alphas, order)
+  self.hide_unused_bands()
   self.dests = dests
   self.transforms = transforms
   // Overlay z-index follows paint order, and `preserve_hit_order` is a canvas
@@ -244,6 +274,157 @@ fn OverlayStage::repaint(self : Self) -> Unit {
       self.ctx.stroke_rect(r.x, r.y, r.width, r.height)
     }
     None => ()
+  }
+}
+
+///|
+/// Snapshot of the active clip stack (depth entries) for one path op.
+fn clip_snapshot(
+  stack : Map[Int32, (@geom.Mat3, @geom.Rect)],
+  depth : Int32,
+) -> Array[(@geom.Mat3, @geom.Rect)] {
+  let out : Array[(@geom.Mat3, @geom.Rect)] = []
+  let mut i = 1
+  while i <= depth {
+    match stack.get(i) {
+      Some(clip) => out.push(clip)
+      None => ()
+    }
+    i += 1
+  }
+  out
+}
+
+///|
+/// Returns the band canvas at `index`, creating and appending one when the
+/// cached list is still short. Bands are ordinary (non-`drawable`) canvases
+/// absolutely positioned over the overlay, so they composite with the cards
+/// purely through `z-index`.
+fn OverlayStage::band_at(
+  self : Self,
+  index : Int32,
+) -> @driver.HtmlCanvasElement? {
+  if index < self.bands.length() {
+    return Some(self.bands[index])
+  }
+  guard @driver.document().create_element("canvas") is Some(el) else {
+    return None
+  }
+  guard el.as_html_canvas() is Some(canvas) else { return None }
+  el.set_attribute("data-ms-band", index.to_string())
+  el.set_style("position", "absolute")
+  el.set_style("left", "0px")
+  el.set_style("top", "0px")
+  el.set_style("width", "100%")
+  el.set_style("height", "100%")
+  el.set_style("pointer-events", "none")
+  self.overlay.append_child(el)
+  self.bands.push(canvas)
+  Some(canvas)
+}
+
+///|
+/// Detaches every band canvas from the overlay (unmount).
+fn OverlayStage::drop_bands(self : Self) -> Unit {
+  for band in self.bands {
+    band.as_element().remove_from_parent()
+  }
+  self.bands = []
+  self.bands_used = 0
+}
+
+///|
+/// Hides bands the current frame did not need, so a shorter path list cannot
+/// leave stale pixels above the cards. Called once per repaint.
+fn OverlayStage::hide_unused_bands(self : Self) -> Unit {
+  let mut i = 0
+  for band in self.bands {
+    if i >= self.bands_used {
+      band.as_element().set_style("visibility", "hidden")
+    }
+    i += 1
+  }
+}
+
+///|
+/// Renders the collected path run into one band canvas and places it at
+/// `order`, returning the next free z-index. Does nothing (and returns `order`
+/// unchanged) when no path ops were collected, so card-only frames behave
+/// exactly as before.
+///
+/// Band canvases are cached on the stage and reused across frames; a frame
+/// that needs fewer bands than the previous one detaches the leftovers so
+/// stale pixels cannot linger on top of the cards.
+fn OverlayStage::flush_band(
+  self : Self,
+  paths : Array[@core.ScenePath],
+  clips : Array[Array[(@geom.Mat3, @geom.Rect)]],
+  alphas : Array[Double],
+  order : Int32,
+) -> Int32 {
+  if paths.length() == 0 {
+    return order
+  }
+  guard self.band_at(self.bands_used) is Some(band) else { return order }
+  self.bands_used += 1
+  guard band.get_context_2d() is Some(ctx) else { return order }
+  let size = self.viewport.size
+  band.set_grid_size(size.width.to_int(), size.height.to_int())
+  ctx.reset()
+  for i, sp in paths {
+    let clip_list = clips[i]
+    let alpha = alphas[i]
+    if clip_list.length() > 0 {
+      ctx.save()
+      apply_clip_stack(ctx, clip_list, 1.0)
+    }
+    if (alpha - 1.0).abs() > 1.0e-9 {
+      if clip_list.length() == 0 {
+        ctx.save()
+      }
+      ctx.multiply_global_alpha(alpha)
+    }
+    match sp.style {
+      @core.Stroke(style) =>
+        @stage.stroke_path_op(ctx, sp.m, sp.path, style, 1.0)
+      @core.Fill(style) => @stage.fill_path_op(ctx, sp.m, sp.path, style, 1.0)
+    }
+    if clip_list.length() > 0 || (alpha - 1.0).abs() > 1.0e-9 {
+      ctx.restore()
+    }
+  }
+  band.as_element().set_style("zIndex", order.to_string())
+  band.as_element().set_style("visibility", "visible")
+  // The caller reuses these arrays for the next run; leaving them populated
+  // would repaint every earlier path into every later band.
+  paths.clear()
+  clips.clear()
+  alphas.clear()
+  order + 1
+}
+
+///|
+/// Applies nested clip rectangles to the context, in CSS pixels (overlay dpr
+/// is 1). Each clip is expressed in local space and mapped through its matrix.
+fn apply_clip_stack(
+  ctx : @driver.CanvasRenderingContext2D,
+  clips : Array[(@geom.Mat3, @geom.Rect)],
+  dpr : Double,
+) -> Unit {
+  for clip in clips {
+    let (m, rect) = clip
+    ctx.set_transform(
+      m.a * dpr,
+      m.b * dpr,
+      m.c * dpr,
+      m.d * dpr,
+      m.e * dpr,
+      m.f * dpr,
+    )
+    ctx.begin_path()
+    ctx.rect(rect.x, rect.y, rect.width, rect.height)
+    ctx.clip()
+    ctx.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
   }
 }
 
@@ -490,4 +671,28 @@ pub fn OverlayStage::draw_background(self : Self, color~ : String) -> Unit {
   self.canvas.set_grid_size(size.width.to_int(), size.height.to_int())
   self.ctx.set_fill_style(color)
   self.ctx.fill_rect(0.0, 0.0, size.width, size.height)
+}
+
+///|
+/// Replaces the scene's root-level paths and repaints the overlay. Paths paint
+/// on band canvases interleaved with the cards by paint order.
+pub fn OverlayStage::set_paths(
+  self : Self,
+  paths : Array[@core.ScenePath],
+) -> Unit {
+  self.scene.set_paths(paths)
+  self.repaint()
+}
+
+///|
+/// Enables or disables viewport culling for the overlay runner.
+pub fn OverlayStage::set_cull(self : Self, margin : Double?) -> Unit {
+  self.scene.set_cull(margin)
+  self.repaint()
+}
+
+///|
+/// The overlay container element (the host that positional CSS is applied to).
+pub fn OverlayStage::host(self : Self) -> @driver.Element {
+  self.overlay
 }

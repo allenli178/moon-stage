@@ -220,3 +220,32 @@ pub fn Mounted::unmount(self : Self) -> Unit {
     Overlay(stage) => stage.unmount()
   }
 }
+
+///|
+/// Replaces the scene's root-level paths on whichever backend is mounted.
+pub fn Mounted::set_paths(self : Self, paths : Array[@core.ScenePath]) -> Unit {
+  match self {
+    Canvas(stage) => stage.set_paths(paths)
+    Overlay(overlay) => overlay.set_paths(paths)
+  }
+}
+
+///|
+/// Enables or disables viewport culling on whichever backend is mounted.
+pub fn Mounted::set_cull(self : Self, margin : Double?) -> Unit {
+  match self {
+    Canvas(stage) => stage.set_cull(margin)
+    Overlay(overlay) => overlay.set_cull(margin)
+  }
+}
+
+///|
+/// The overlay container when the overlay backend is mounted, so a demo can
+/// attach pointer tracking to the element that actually hosts the cards.
+/// `None` on the canvas backend.
+pub fn Mounted::overlay_host(self : Self) -> @driver.Element? {
+  match self {
+    Canvas(_) => None
+    Overlay(overlay) => Some(overlay.host())
+  }
+}
