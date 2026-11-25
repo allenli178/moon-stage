@@ -182,3 +182,24 @@ test "clip_polygon_in_space intersects nested clips" {
     bounds.approx_eq(@geom.Rect::new(x=50.0, y=10.0, width=60.0, height=100.0)),
   )
 }
+
+///|
+test "intersects_inclusive counts touching edges and zero-area rects" {
+  let a = @geom.Rect::new(x=0.0, y=0.0, width=10.0, height=10.0)
+  // Edge-touching on the right: `intersects` says no, culling must say yes.
+  let touching = @geom.Rect::new(x=10.0, y=0.0, width=10.0, height=10.0)
+  assert_false(a.intersects(touching))
+  assert_true(a.intersects_inclusive(touching))
+  // A zero-width spacer sitting on the boundary still counts as present.
+  let zero = @geom.Rect::new(x=10.0, y=5.0, width=0.0, height=0.0)
+  assert_true(a.intersects_inclusive(zero))
+  // Fully separated rects are excluded by both.
+  let far = @geom.Rect::new(x=20.0, y=0.0, width=5.0, height=5.0)
+  assert_false(a.intersects_inclusive(far))
+  // Containment still counts.
+  let inside = @geom.Rect::new(x=2.0, y=2.0, width=3.0, height=3.0)
+  assert_true(a.intersects_inclusive(inside))
+  // Touching from the other side (left/top) too.
+  let before = @geom.Rect::new(x=-10.0, y=-10.0, width=10.0, height=10.0)
+  assert_true(a.intersects_inclusive(before))
+}

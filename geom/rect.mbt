@@ -99,6 +99,22 @@ pub fn Rect::intersects(self : Self, other : Rect) -> Bool {
 }
 
 ///|
+/// Overlap test that counts touching edges and zero-area rectangles, unlike
+/// `intersects`. Viewport culling uses this: an element exactly filling the
+/// viewport, or a zero-width spacer sitting on the boundary, must still be
+/// painted.
+pub fn Rect::intersects_inclusive(self : Self, other : Rect) -> Bool {
+  let a_max_x = self.x + self.width
+  let a_max_y = self.y + self.height
+  let b_max_x = other.x + other.width
+  let b_max_y = other.y + other.height
+  !(a_max_x < other.x ||
+  b_max_x < self.x ||
+  a_max_y < other.y ||
+  b_max_y < self.y)
+}
+
+///|
 /// Optional-aware approximate equality, used when comparing plans that
 /// carry optional clip rectangles.
 pub fn Rect::opt_approx_eq(

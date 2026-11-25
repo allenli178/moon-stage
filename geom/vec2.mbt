@@ -33,6 +33,12 @@ pub fn Vec2::lerp(self : Self, other : Vec2, t : Double) -> Vec2 {
 }
 
 ///|
+/// Euclidean length (`|v|`).
+pub fn Vec2::length(self : Self) -> Double {
+  (self.x * self.x + self.y * self.y).sqrt()
+}
+
+///|
 pub fn Vec2::approx_eq(
   self : Self,
   other : Vec2,

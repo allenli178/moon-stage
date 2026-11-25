@@ -14,6 +14,10 @@ pub fn polygon_area(Array[Vec2]) -> Double
 
 pub fn polygon_bounds(Array[Vec2]) -> Rect?
 
+pub fn polyline_distance(Array[Vec2], Vec2) -> Double
+
+pub fn segment_distance(Vec2, Vec2, Vec2) -> Double
+
 // Errors
 
 // Types and methods
@@ -42,6 +46,37 @@ pub fn Mat3::to_fixed_array(Self) -> FixedArray[Double]
 pub fn Mat3::translate(Double, Double) -> Self
 
 #derive(@debug.Debug)
+pub(all) struct Path {
+  cmds : Array[PathCmd]
+}
+pub fn Path::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn Path::arc(Self, Vec2, Double, Double, Double, Bool) -> Self
+pub fn Path::bounds(Self) -> Rect?
+pub fn Path::circle(Self, Vec2, Double) -> Self
+pub fn Path::close(Self) -> Self
+pub fn Path::concat(Self, Self) -> Self
+pub fn Path::cubic_to(Self, Vec2, Vec2, Vec2) -> Self
+pub fn Path::flatten(Self, tolerance? : Double) -> Array[Vec2]
+pub fn Path::from_cmds(Array[PathCmd]) -> Self
+pub fn Path::is_empty(Self) -> Bool
+pub fn Path::length(Self) -> Int32
+pub fn Path::line_to(Self, Vec2) -> Self
+pub fn Path::move_to(Self, Vec2) -> Self
+pub fn Path::new() -> Self
+pub fn Path::quad_to(Self, Vec2, Vec2) -> Self
+pub fn Path::transformed(Self, Mat3) -> Self
+
+#derive(@debug.Debug)
+pub(all) enum PathCmd {
+  MoveTo(p~ : Vec2)
+  LineTo(p~ : Vec2)
+  QuadTo(c~ : Vec2, p~ : Vec2)
+  CubicTo(c1~ : Vec2, c2~ : Vec2, p~ : Vec2)
+  Arc(center~ : Vec2, radius~ : Double, start_angle~ : Double, end_angle~ : Double, counterclockwise~ : Bool)
+  Close
+}
+
+#derive(@debug.Debug)
 pub(all) struct Rect {
   x : Double
   y : Double
@@ -52,6 +87,7 @@ pub fn Rect::approx_eq(Self, Self, eps? : Double) -> Bool
 pub fn Rect::border_box(origin~ : Vec2, size~ : Size) -> Self
 pub fn Rect::contains_point(Self, Vec2) -> Bool
 pub fn Rect::intersects(Self, Self) -> Bool
+pub fn Rect::intersects_inclusive(Self, Self) -> Bool
 pub fn Rect::new(x~ : Double, y~ : Double, width~ : Double, height~ : Double) -> Self
 pub fn Rect::opt_approx_eq(Self?, Self?, eps? : Double) -> Bool
 pub fn Rect::scaled_by(Self, Double) -> Self
@@ -74,6 +110,7 @@ pub(all) struct Vec2 {
 }
 pub fn Vec2::add(Self, Self) -> Self
 pub fn Vec2::approx_eq(Self, Self, eps? : Double) -> Bool
+pub fn Vec2::length(Self) -> Double
 pub fn Vec2::lerp(Self, Self, Double) -> Self
 pub fn Vec2::new(x~ : Double, y~ : Double) -> Self
 pub fn Vec2::scale(Self, Double) -> Self
