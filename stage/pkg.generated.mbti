@@ -9,6 +9,9 @@ import {
 }
 
 // Values
+pub fn fill_path_op(@driver.CanvasRenderingContext2D, @geom.Mat3, @geom.Path, @core.PathFillStyle, Double) -> Unit
+
+pub fn stroke_path_op(@driver.CanvasRenderingContext2D, @geom.Mat3, @geom.Path, @core.PathStrokeStyle, Double) -> Unit
 
 // Errors
 #derive(@debug.Debug)
@@ -18,6 +21,18 @@ pub(all) suberror StageError {
 }
 
 // Types and methods
+pub struct PathLayer {
+  // private fields
+}
+pub fn PathLayer::canvas(Self) -> @driver.HtmlCanvasElement
+pub fn PathLayer::clear(Self) -> Unit
+pub fn PathLayer::dpr(Self) -> Double
+pub fn PathLayer::mount(@driver.HtmlCanvasElement, dpr? : Double?) -> Self raise
+pub fn PathLayer::paint(Self, Array[@core.ScenePath]) -> Unit
+pub fn PathLayer::redraw(Self) -> Unit
+pub fn PathLayer::set_dpr(Self, Double?) -> Unit
+pub fn PathLayer::unmount(Self) -> Unit
+
 pub struct Stage {
   // private fields
 }
@@ -28,10 +43,12 @@ pub fn Stage::hit_test(Self, @geom.Vec2) -> @core.NodeId?
 pub fn Stage::mount(@driver.HtmlCanvasElement) -> Self raise
 pub fn Stage::props(Self, @core.NodeId) -> @core.HtmlProps?
 pub fn Stage::set_camera(Self, @geom.Mat3) -> Unit
+pub fn Stage::set_cull(Self, Double?) -> Unit
 pub fn Stage::set_group_opacity(Self, @core.NodeId, Double) -> Bool
 pub fn Stage::set_group_transform(Self, @core.NodeId, @geom.Mat3) -> Bool
 pub fn Stage::set_group_visible(Self, @core.NodeId, Bool) -> Bool
 pub fn Stage::set_overlay_rect(Self, rect~ : @geom.Rect?) -> Unit
+pub fn Stage::set_paths(Self, Array[@core.ScenePath]) -> Unit
 pub fn Stage::set_props(Self, id~ : @core.NodeId, props~ : @core.HtmlProps) -> Bool
 pub fn Stage::set_props_many(Self, Array[(@core.NodeId, @core.HtmlProps)]) -> Int32
 pub fn Stage::set_scene(Self, root~ : @core.SceneNode) -> Unit

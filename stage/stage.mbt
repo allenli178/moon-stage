@@ -73,7 +73,13 @@ pub fn Stage::mount(canvas : @driver.HtmlCanvasElement) -> Stage raise {
     scene: @core.Scene::new(
       root=@core.SceneBuilder::group(@geom.Mat3::identity(), []),
     ),
-    viewport: { size: { width: box[0], height: box[1], }, dpr: 1.0, },
+    // Initial dpr from the live window ratio: the device-pixel observer may
+    // not have fired yet, and assuming 1 would draw every frame at half scale
+    // on a high-DPI display until it does.
+    viewport: {
+      size: { width: box[0], height: box[1], },
+      dpr: @driver.window_device_pixel_ratio(),
+    },
     dests,
     clips: Map([]),
     transforms: Map([]),
@@ -160,8 +166,23 @@ fn Stage::schedule_size_repaint(self : Self) -> Unit {
 fn Stage::sync_viewport(self : Self) -> Unit {
   let css = self.canvas.as_element().measure_box()
   let grid = self.canvas.get_grid_size()
-  let dpr = if css[0] > 0.0 { grid[0].to_double() / css[0] } else { 1.0 }
+  // `dpr` must come from the device-pixel box, but the grid is sized by this
+  // very callback: before the first run it still holds the default 300x150 (or
+  // the CSS size), which would pin dpr at 1 and shrink every draw on a
+  // high-DPI display. Prefer the live window ratio whenever the two disagree,
+  // because a canvas bitmap can only match it or lag behind it.
+  let ratio = if css[0] > 0.0 { grid[0].to_double() / css[0] } else { 1.0 }
+  let window_ratio = @driver.window_device_pixel_ratio()
+  let dpr = if (ratio - window_ratio).abs() > 0.01 {
+    window_ratio
+  } else {
+    ratio
+  }
   self.viewport = { size: { width: css[0], height: css[1], }, dpr, }
+  // The grid is sized by the observer callback with the browser's exact
+  // device-pixel box. Writing it again from `css * dpr` would round
+  // independently and can disagree with that box on fractional ratios, which
+  // re-triggers the observer for no reason.
   self.repaint()
 }
 
@@ -271,6 +292,10 @@ fn Stage::repaint(self : Self) -> Unit {
         self.ctx.multiply_global_alpha(alpha)
       }
       @core.PopOpacity => self.ctx.restore()
+      @core.StrokePath(m~, path~, style~) =>
+        stroke_path_op(self.ctx, m, path, style, dpr)
+      @core.FillPath(m~, path~, style~) =>
+        fill_path_op(self.ctx, m, path, style, dpr)
       @core.UpdateGeometry(id~, transform~, clip~, preserve_hit_order~) => {
         guard self.elements.get(id.value) is Some(el) else { continue }
         let m = match transform {
@@ -558,4 +583,24 @@ pub fn Stage::viewport(self : Self) -> @core.Viewport {
 pub fn Stage::set_overlay_rect(self : Self, rect~ : @geom.Rect?) -> Unit {
   self.overlay_rect = rect
   self.repaint()
+}
+
+///|
+/// Replaces the scene's root-level paths (`ScenePath`) and repaints. Paths
+/// paint inside the scene camera and interleave with the root children by
+/// `z`, so a grid or edge layer joins the same plan as the elements.
+pub fn Stage::set_paths(self : Self, paths : Array[@core.ScenePath]) -> Unit {
+  self.scene.set_paths(paths)
+  self.repaint()
+  self.canvas.request_paint()
+}
+
+///|
+/// Enables viewport culling with a CSS-pixel margin (`None` disables it, the
+/// default). Off-screen leaves stop emitting draw ops; their browser geometry
+/// is cleared and restored automatically when they come back.
+pub fn Stage::set_cull(self : Self, margin : Double?) -> Unit {
+  self.scene.set_cull(margin)
+  self.repaint()
+  self.canvas.request_paint()
 }

@@ -162,3 +162,60 @@ pub extern "js" fn Element::computed_style(
 #borrow(self, f)
 pub extern "js" fn Element::set_onclick(self : Self, f : () -> Unit) -> Unit =
   #| (el, f) => el.addEventListener('click', () => f())
+
+///|
+/// Detaches the element from its parent (`parentNode.removeChild`) when it
+/// still has one. Overlay band canvases use it when a frame needs fewer bands
+/// than the previous one, and `unmount` uses it to drop them all.
+#borrow(self)
+pub extern "js" fn Element::remove_from_parent(self : Self) -> Unit =
+  #| (el) => {
+  #|   if (el.parentNode) el.parentNode.removeChild(el)
+  #| }
+
+///|
+/// First direct child with the given `data-` tag name suffix, as a raw
+/// nullable handle (wrap with the nullish helper at the call site). Used to
+/// find and remove band canvases the overlay created on an earlier frame.
+#borrow(self, selector)
+pub extern "js" fn Element::query_selector_raw(
+  self : Self,
+  selector : String,
+) -> Element =
+  #| (el, sel) => el.querySelector(sel)
+
+///|
+/// `Element::query_selector` for a subtree (same raw + nullish pattern).
+pub fn Element::query_selector(self : Self, selector : String) -> Element? {
+  let el = self.query_selector_raw(selector)
+  if element_is_nullish(el) {
+    None
+  } else {
+    Some(el)
+  }
+}
+
+///|
+/// Count of elements matching `selector` (`querySelectorAll().length`). The
+/// overlay path demo uses it to assert band canvases were created.
+#borrow(self, selector)
+pub extern "js" fn Document::query_selector_all_count(
+  self : Self,
+  selector : String,
+) -> Int32 =
+  #| (doc, sel) => doc.querySelectorAll(sel).length
+
+///|
+/// The window's current `devicePixelRatio`. Path layers read this on every
+/// paint instead of caching a value handed in at mount time: the ratio can
+/// change (moving a window between displays, browser zoom) and a stale copy
+/// makes a path canvas render at the wrong scale.
+pub extern "js" fn window_device_pixel_ratio() -> Double = "() => window.devicePixelRatio || 1"
+
+///|
+/// Runs `f` on the next animation frame — layout has settled by then, so a
+/// canvas measured inside the callback has its final CSS box. `set_timeout(0)`
+/// only guarantees a macrotask, which can still run before layout.
+#borrow(f)
+pub extern "js" fn request_animation_frame_once(f : () -> Unit) -> Unit =
+  #| (f) => requestAnimationFrame(() => f())
