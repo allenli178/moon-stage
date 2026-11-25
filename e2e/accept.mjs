@@ -273,6 +273,24 @@ const canvasChecks = [
         },
       ],
       [
+        'paths: grid + edges as plan ops (I22)',
+        async () => {
+          await navigate(`${BASE}/cmd/paths/index.html?selftest=1`, 900)
+          const text = await waitFor(['PATHS PASS', 'PATHS SELFTEST DONE'])
+          const m = /PATHS PASS: grid_alpha=(\d+) edge_alpha=(\d+) empty_alpha=(\d+)/.exec(text)
+          if (!m) throw new Error(`paths selftest: ${text}`)
+          return `grid=${m[1]} edge=${m[2]} empty=${m[3]}`
+        },
+      ],
+      [
+        'paths: drag node, edges follow (I25)',
+        async () => {
+          await navigate(`${BASE}/cmd/paths/index.html?drag=1`, 900)
+          await waitFor(['DRAG PASS', 'PATHS SELFTEST DONE'])
+          return 'node moved, its edges re-attached, unrelated edge fixed'
+        },
+      ],
+      [
         'drag demo trusted drag',
         async () => {
           await navigate(`${BASE}/cmd/drag/index.html`, 900)
@@ -318,6 +336,24 @@ await check('overlay group visibility (I18)', async () => {
   await navigate(`${BASE}/cmd/fallback/index.html?backend=overlay&hide=1`, 900)
   await waitFor(['HIDE PASS', 'backend=overlay', 'SELFTEST DONE'])
   return 'DOM visibility + hit filtering'
+})
+
+await check('paths: viewport culling (I23)', async () => {
+  // Culling is a scheduler concern and works on both runners, so this check
+  // runs even where HTML-in-Canvas is unavailable.
+  await navigate(`${BASE}/cmd/paths/index.html?cull=1`, 900)
+  await waitFor(['CULL PASS', 'PATHS SELFTEST DONE'])
+  return 'off-screen leaf dropped and restored with geometry'
+})
+
+await check('overlay path bands (I24)', async () => {
+  await navigate(`${BASE}/cmd/paths/index.html?backend=overlay&selftest=1`, 900)
+  const text = await waitFor(['OVERLAY PATHS PASS', 'PATHS SELFTEST DONE'])
+  const m = /bands=(\d+)/.exec(text)
+  if (!m || Number(m[1]) < 1) {
+    throw new Error(`overlay band canvases missing: ${text}`)
+  }
+  return `nodes=4/4 bands=${m[1]}`
 })
 
 await check('fallback forced overlay + trusted drag', async () => {

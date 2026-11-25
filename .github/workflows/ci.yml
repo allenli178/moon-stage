@@ -30,7 +30,7 @@ jobs:
       - name: Build JS demos
         run: |
           moon build --target js
-          for d in hello drag kanban bench glass fallback camera whiteboard; do
+          for d in hello drag kanban bench glass fallback camera whiteboard paths; do
             cp "_build/js/debug/build/cmd/$d/$d.js" "cmd/$d/$d.js"
           done
 

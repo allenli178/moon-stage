@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>moon-stage paths — grid and edges beside real DOM nodes</title>
+    <style>
+      body {
+        font: 14px/1.5 system-ui, sans-serif;
+        margin: 24px;
+        background: #fafafa;
+        color: #222;
+      }
+      h1 {
+        font-size: 16px;
+        margin: 0 0 4px;
+      }
+      p.lede {
+        margin: 0 0 12px;
+        color: #555;
+      }
+      #wrap {
+        position: relative;
+        width: 860px;
+        height: 340px;
+      }
+      /* z0 — phase-1 PathLayer: plain canvas, paints beneath everything. */
+      #grid {
+        position: absolute;
+        inset: 0;
+        width: 860px;
+        height: 340px;
+        background: #fff;
+        border-radius: 10px;
+        display: block;
+      }
+      /* z1 — the scene canvas: DOM nodes drawn into it. Transparent so the
+         grid layer shows through. */
+      #stage {
+        position: absolute;
+        inset: 0;
+        width: 860px;
+        height: 340px;
+        background: transparent;
+        display: block;
+        touch-action: none;
+      }
+      /* z1 (overlay backend) — holds the cards and the band canvases. */
+      #overlay {
+        position: absolute;
+        inset: 0;
+        border-radius: 10px;
+        overflow: hidden;
+        display: none;
+      }
+      #stage form,
+      #overlay form {
+        display: block;
+        margin: 0;
+        padding: 8px 12px;
+        width: 126px;
+        border: 1px solid #b6c8ee;
+        border-radius: 8px;
+        background: #eef4ff;
+      }
+      #stage label,
+      #overlay label {
+        font: 600 12px system-ui, sans-serif;
+        display: block;
+        margin-bottom: 3px;
+      }
+      #stage input,
+      #overlay input {
+        font: 12px system-ui, sans-serif;
+        padding: 3px 7px;
+        border: 1px solid #c8c8c8;
+        border-radius: 6px;
+        width: 112px;
+      }
+      #status,
+      #probe {
+        font: 12px/1.4 ui-monospace, monospace;
+        color: #444;
+        margin-top: 10px;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>moon-stage paths</h1>
+    <p class="lede">
+      The dot grid and the edges are paths; the four boxes are real DOM forms
+      inside the canvas. <code>#grid</code> is a
+      <code>PathLayer</code> (phase 1, plain canvas), the dotted lines are
+      <code>Scene::set_paths</code> ops (phase 2) that interleave with the
+      nodes by <code>z</code>.
+    </p>
+    <div id="wrap">
+      <canvas id="grid"></canvas>
+      <canvas id="stage" content="drawable">
+      <form id="n0" drawable><label for="i0">load image</label><input id="i0" value="cat.png" /></form>
+      <form id="n1" drawable><label for="i1">upscale</label><input id="i1" value="2x" /></form>
+      <form id="n2" drawable><label for="i2">blur</label><input id="i2" value="4px" /></form>
+      <form id="n3" drawable><label for="i3">save</label><input id="i3" value="out.png" /></form>
+      </canvas>
+      <div id="overlay">
+        <form data-node="0"><label for="o0">load image</label><input id="o0" value="cat.png" /></form>
+        <form data-node="1"><label for="o1">upscale</label><input id="o1" value="2x" /></form>
+        <form data-node="2"><label for="o2">blur</label><input id="o2" value="4px" /></form>
+        <form data-node="3"><label for="o3">save</label><input id="o3" value="out.png" /></form>
+      </div>
+    </div>
+    <div id="status">paths: booting…</div>
+    <div id="probe"></div>
+    <script src="paths.js" type="module"></script>
+    <script>
+      // Mirror console.log into the page so the headless suite can read it.
+      const orig = console.log.bind(console)
+      const logLines = []
+      const status = document.getElementById('status')
+      const probe = document.getElementById('probe')
+      console.log = (...args) => {
+        orig(...args)
+        logLines.push(args.join(' '))
+        if (logLines.length > 10) logLines.shift()
+        probe.textContent = logLines.join(' | ')
+        const last = logLines[logLines.length - 1]
+        if (/READY|PASS|FAIL|DONE/.test(last)) status.textContent = last
+      }
+    </script>
+  </body>
+</html>

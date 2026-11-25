@@ -31,6 +31,11 @@ fn main {
   // `?spread=1` lays the cards out as a wide board instead of piling them on
   // a 5x4 spot grid, so the run separates draw-call cost from overdraw.
   let spread = @driver.js_int_param("spread") != 0
+  // `?cull=1` turns on viewport culling with `?margin=` (default 120px): the
+  // comparison that keeps the p95 numbers honest about what culling buys.
+  let cull = @driver.js_int_param("cull") != 0
+  let margin_raw = @driver.js_int_param("margin")
+  let margin = if margin_raw > 0 { margin_raw.to_double() } else { 120.0 }
   let frames = if n > 2000 { 60 } else { 240 }
   let t0 = @driver.perf_now()
   let doc = @driver.document()
@@ -72,6 +77,9 @@ fn main {
     i += 1
   }
   stage.set_scene(root=@core.SceneBuilder::group(@geom.Mat3::identity(), nodes))
+  if cull {
+    stage.set_cull(Some(margin))
+  }
   let cold_ms = @driver.perf_now() - t0
 
   // Phase 2: steady-state — one card moves per logical frame; every frame
@@ -79,6 +87,9 @@ fn main {
   @driver.set_timeout(400, () => {
     let mut total = 0.0
     let mut max_ms = 0.0
+    // Every frame's cost, so the report can give p95 rather than only a mean:
+    // a mean hides the tail that actually drops frames on a big board.
+    let samples : Array[Double] = []
     let mut f = 0
     while f < frames {
       let nid : @core.NodeId = { value: f % n, }
@@ -96,16 +107,35 @@ fn main {
       let _ = stage.set_props(id=nid, props=props.with_transform(moved))
       let dt = @driver.perf_now() - t
       total += dt
+      samples.push(dt)
       if dt > max_ms {
         max_ms = dt
       }
       f += 1
     }
     let avg = total / frames.to_double()
+    let p50 = percentile(samples, 0.50)
+    let p95 = percentile(samples, 0.95)
     let fps_est = (1000.0 / avg).min(60.0)
+    let cull_tag = if cull { "\{margin}" } else { "off" }
     @driver.console_log(
-      "bench n=\{n} spread=\{spread} frames=\{frames} draws/frame=\{n} avg_ms=\{avg} max_ms=\{max_ms} fps_est=\{fps_est} cold_ms=\{cold_ms}",
+      "bench n=\{n} spread=\{spread} cull=\{cull_tag} frames=\{frames} draws/frame=\{n} avg_ms=\{avg} p50_ms=\{p50} p95_ms=\{p95} max_ms=\{max_ms} fps_est=\{fps_est} cold_ms=\{cold_ms}",
     )
     @driver.console_log("BENCH DONE")
   })
+}
+
+///|
+/// Nearest-rank percentile of an unsorted sample list (`p` in 0..1). Kept
+/// dependency-free: a sort plus one index, no interpolation, so the reported
+/// number is always an actual measured frame.
+fn percentile(samples : Array[Double], p : Double) -> Double {
+  if samples.length() == 0 {
+    return 0.0
+  }
+  let sorted = samples.copy()
+  sorted.sort()
+  let idx = ((sorted.length().to_double() - 1.0) * p).round().to_int()
+  let clamped = idx.clamp(min=0, max=sorted.length() - 1)
+  sorted[clamped]
 }
