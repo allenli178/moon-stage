@@ -465,14 +465,16 @@ Still deferred:
 - batched FFI calls (the per-frame `drawElementImage` count is still the main
   submission cost);
 - OffscreenCanvas/worker snapshots;
-- keyboard focus model and multi-pointer gestures;
-- a `cmd/node-editor` showcase built on paths + culling.
+- keyboard focus model and multi-pointer gestures.
+
+`cmd/paths` is the paths showcase: an interactive node editor built on
+`Scene::set_paths`, `PathLayer` and opt-in culling.
 
 `cmd/whiteboard` is the showcase demo, built on this frozen surface: items,
 selection, handles, history and persistence exercise the scene API without
 changing it.
 
-See [CHANGELOG.md](CHANGELOG.md) for the 0.1.0 feature set.
+See [CHANGELOG.md](CHANGELOG.md) for the 0.2.0 feature set.
 
 ## License
 

@@ -57,12 +57,14 @@ contain zero removed lines).
 
 ### Verification
 
-- 84 pure MoonBit tests (was 52), including 16 path-geometry tests and the
-  culling invariants (off-by-default equivalence, drop + `ClearGeometry`,
-  restore with explicit geometry, margin hysteresis, viewport-growth reveal).
-- `e2e/accept.mjs`: 23 checks (was 20). New: I22 paths, I23 culling,
-  I24 overlay path bands. The 20 existing assertions are unchanged, which is
-  the "culling off is a no-op" regression evidence.
+- 87 tests (was 52): 83 source tests plus the 4 `mbt check` examples in the
+  README. 22 of them are path-geometry tests (`geom/path_test.mbt`), and the
+  rest cover the culling invariants (off-by-default equivalence, drop +
+  `ClearGeometry`, restore with explicit geometry, margin hysteresis,
+  viewport-growth reveal).
+- `e2e/accept.mjs`: 24 checks (was 20). New: I22 paths, I23 culling,
+  I24 overlay path bands, I25 node drag. The 20 existing assertions are
+  unchanged, which is the "culling off is a no-op" regression evidence.
 - Culling benchmark (`?cull=1&margin=120`, wide board, 60 frames, submission
   side only): 10k nodes 33.5/37.5 ms → 5.0/6.2 ms (p50/p95); 50k nodes
   243.4/275.0 ms → 37.9/46.1 ms. ~6.4x at both sizes.
