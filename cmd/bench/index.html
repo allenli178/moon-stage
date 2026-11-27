@@ -44,12 +44,37 @@
       Throughput: N drawable cards created programmatically, one scene, one
       card moved per logical frame (full replan + N
       <code>drawElementImage</code> calls each frame). Use
-      <code>?n=1000</code> / <code>?n=5000</code>.
+      <code>?n=1000</code> / <code>?n=5000</code>. Add <code>?split=1</code>
+      for approximate plan, runner and <code>drawElementImage</code> timing.
     </p>
     <canvas id="stage" content="drawable"></canvas>
     <p id="status">booting…</p>
     <p id="probe"></p>
     <script>
+      const split = parseInt(new URLSearchParams(location.search).get('split') ?? '0', 10)
+      if (Number.isFinite(split) && split !== 0) {
+        const proto = CanvasRenderingContext2D.prototype
+        const draw = proto.drawElementImage
+        if (typeof draw === 'function' && !proto.__moonStageBenchWrapped) {
+          let elapsed = 0
+          let calls = 0
+          proto.drawElementImage = function (...args) {
+            const start = performance.now()
+            try {
+              return draw.apply(this, args)
+            } finally {
+              elapsed += performance.now() - start
+              calls += 1
+            }
+          }
+          proto.__moonStageBenchWrapped = true
+          globalThis.__moonStageBenchFfi = {
+            reset: () => { elapsed = 0; calls = 0 },
+            ms: () => elapsed,
+            calls: () => calls,
+          }
+        }
+      }
       const statusEl = document.getElementById('status')
       const probeEl = document.getElementById('probe')
       const orig = console.log.bind(console)

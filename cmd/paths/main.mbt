@@ -14,12 +14,18 @@
 ///
 /// - **drag a node** — it follows the pointer, its edges re-derive from the new
 ///   position, and it is raised above its neighbours (`raise_node`);
+/// - **click an edge** — selects it; clicking the selected edge deletes it.
+///   Edges are paths, not elements, so this is `hit_paths` (the path-level
+///   query), while node hit testing still goes through `hit_test`;
 /// - **drag empty space** — pans the scene camera;
 /// - `?backend=overlay` forces the DOM-overlay runner to prove the band canvases
 ///   land between the right cards;
 /// - `?cull=1` turns on viewport culling with a 120px margin;
-/// - `?selftest=1` checks path pixels/hit slots, `?drag=1` checks that edges
-///   follow a node, `?cull=1` checks the drop/restore cycle.
+/// - `?selftest=1` checks path pixels/hit slots, `?pathhit=1` checks edge
+///   select/delete through `hit_paths`, `?drag=1` checks that edges follow a
+///   node, `?cull=1` checks the drop/restore cycle;
+/// - `?grouppaths=1` adds a named-group reference path and checks group
+///   transform, visibility, opacity, replacement, and group-local hits.
 
 ///|
 priv struct Editor {
@@ -48,6 +54,15 @@ priv struct Editor {
   mut pan_grab : @geom.Vec2
   /// Camera matrix when the pan started.
   mut pan_camera : @geom.Mat3
+  /// Live edge list (indices into `node_pos`). Edges are deletable here so the
+  /// demo can prove `hit_paths` identifies the edge the user clicked.
+  mut edges : Array[(Int32, Int32)]
+  /// Selected edge index into `edges`, highlighted in the plan.
+  mut selected_edge : Int32?
+  /// Named root group used by the group-path self-check.
+  group_id : @core.NodeId?
+  /// Group-local reference paths used by the group-path self-check.
+  group_paths : Array[@core.ScenePath]
 }
 
 ///|
@@ -64,6 +79,17 @@ let node_layout : Array[(Double, Double, Double, Double, String)] = [
 /// Edges as (from node index, to node index). Each is drawn as a cubic from
 /// the source's right-middle to the target's left-middle.
 let edge_pairs : Array[(Int32, Int32)] = [(0, 1), (0, 2), (1, 3), (2, 3)]
+
+///|
+/// Edges are mutable in this demo (click to select, click again to delete), so
+/// the editor starts from a copy of the authored list rather than the literal.
+fn initial_edges() -> Array[(Int32, Int32)] {
+  let out : Array[(Int32, Int32)] = []
+  for pair in edge_pairs {
+    out.push(pair)
+  }
+  out
+}
 
 ///|
 /// A cubic edge between two node boxes, exiting right and entering left with
@@ -85,19 +111,23 @@ fn edge_path(
 ///|
 /// Scene-space dot grid as one path of short strokes, so it paints in a single
 /// op instead of one per dot.
+///
+/// This is the canonical `PathBuilder` case: a grid is thousands of commands,
+/// and building it with the chained `Path` helpers would be quadratic (each
+/// helper copies the whole list). One builder, one `build()`.
 fn grid_path(width : Double, height : Double, spacing : Double) -> @geom.Path {
-  let cmds : Array[@geom.PathCmd] = []
+  let builder = @geom.PathBuilder::new()
   let mut x = 0.0
   while x <= width {
     let mut y = 0.0
     while y <= height {
-      cmds.push(@geom.MoveTo(p={ x, y, }))
-      cmds.push(@geom.LineTo(p={ x: x + 1.0, y, }))
+      let _ = builder.move_to({ x, y, })
+      let _ = builder.line_to({ x: x + 1.0, y, })
       y += spacing
     }
     x += spacing
   }
-  @geom.Path::from_cmds(cmds)
+  builder.build()
 }
 
 ///|
@@ -105,6 +135,8 @@ fn grid_path(width : Double, height : Double, spacing : Double) -> @geom.Path {
 /// grid (`z=-1`) and below the nodes (nodes use `z=1`).
 fn edge_scene_paths(
   boxes : Array[(Double, Double, Double, Double)],
+  edges : Array[(Int32, Int32)],
+  selected : Int32?,
 ) -> Array[@core.ScenePath] {
   let out : Array[@core.ScenePath] = []
   let style = @core.PathStrokeStyle::make(
@@ -113,13 +145,26 @@ fn edge_scene_paths(
     dash=[],
     line_cap="round",
   )
-  for pair in edge_pairs {
+  // Paint the selected edge thicker and in the accent colour: the selection
+  // lives in the same plan as the rest of the edges, no extra layer.
+  let selected_style = @core.PathStrokeStyle::make(
+    color="#1d4ed8",
+    line_width=3.0,
+    dash=[],
+    line_cap="round",
+  )
+  for i, pair in edges {
     let (from, to) = pair
     let path = match (boxes.get(from.to_int()), boxes.get(to.to_int())) {
       (Some(a), Some(b)) => edge_path(a, b)
       _ => @geom.Path::new()
     }
-    out.push(@core.ScenePath::stroke(path~, style~, z=0.0))
+    let is_selected = match selected {
+      Some(idx) => idx == i
+      None => false
+    }
+    let edge_style = if is_selected { selected_style } else { style }
+    out.push(@core.ScenePath::stroke(path~, style=edge_style, z=0.0))
   }
   out
 }
@@ -133,6 +178,19 @@ fn grid_scene_paths() -> Array[@core.ScenePath] {
       path=grid_path(820.0, 300.0, 24.0),
       style=@core.PathStrokeStyle::make(color="#cdd6e4", line_width=1.0),
       z=-1.0,
+    ),
+  ]
+}
+
+///|
+fn group_reference_paths() -> Array[@core.ScenePath] {
+  [
+    @core.ScenePath::stroke(
+      path=@geom.Path::new()
+        .move_to({ x: 20.0, y: 300.0, })
+        .line_to({ x: 420.0, y: 300.0, }),
+      style=@core.PathStrokeStyle::make(color="#db2777", line_width=4.0),
+      z=1.5,
     ),
   ]
 }
@@ -160,7 +218,7 @@ fn Editor::sync_edges(self : Self) -> Unit {
   for entry in grid_scene_paths() {
     paths.push(entry)
   }
-  for entry in edge_scene_paths(boxes) {
+  for entry in edge_scene_paths(boxes, self.edges, self.selected_edge) {
     paths.push(entry)
   }
   self.mounted.set_paths(paths)
@@ -176,6 +234,11 @@ fn Editor::pointer_down(self : Self, x : Double, y : Double) -> Unit {
     Some(id) =>
       match self.mounted.props(id) {
         Some(props) => {
+          // A node press owns the pointer: drop any edge selection first.
+          if self.selected_edge is Some(_) {
+            self.selected_edge = None
+            self.sync_edges()
+          }
           self.drag = Some(id)
           self.grab_scene = scene
           self.grab_origin = { x: props.transform.e, y: props.transform.f, }
@@ -183,12 +246,57 @@ fn Editor::pointer_down(self : Self, x : Double, y : Double) -> Unit {
         None => ()
       }
     None => {
-      // Empty space: pan the scene. A node editor lives or dies on this.
-      self.panning = true
-      self.pan_grab = css
-      self.pan_camera = self.mounted.camera()
+      // Edges are paths, not elements: `hit_test` above never sees them.
+      // Path 0 is the grid, so edge i lives at path index i + 1.
+      let hits = self.mounted.hit_paths(css)
+      let mut edge_index = -1
+      if hits.length() > 0 {
+        let i = hits[0].index - 1
+        if i >= 0 && i < self.edges.length() {
+          edge_index = i
+        }
+      }
+      if edge_index < 0 {
+        // Empty space: pan the scene. A node editor lives or dies on this.
+        self.panning = true
+        self.pan_grab = css
+        self.pan_camera = self.mounted.camera()
+      } else {
+        match self.selected_edge {
+          Some(current) =>
+            if current == edge_index {
+              // Second click on the same edge removes it.
+              self.delete_edge(edge_index)
+            } else {
+              self.select_edge(edge_index)
+            }
+          None => self.select_edge(edge_index)
+        }
+      }
     }
   }
+}
+
+///|
+/// Selects edge `i` and repaints with the highlight style.
+fn Editor::select_edge(self : Self, i : Int32) -> Unit {
+  self.selected_edge = Some(i)
+  self.sync_edges()
+}
+
+///|
+/// Removes edge `i` from the live graph and repaints. The 0.2 API has no
+/// path-level diffing, so a delete is one `set_paths` with the new list.
+fn Editor::delete_edge(self : Self, i : Int32) -> Unit {
+  let kept : Array[(Int32, Int32)] = []
+  for j, pair in self.edges {
+    if j != i {
+      kept.push(pair)
+    }
+  }
+  self.edges = kept
+  self.selected_edge = None
+  self.sync_edges()
 }
 
 ///|
@@ -319,6 +427,64 @@ fn Editor::wire(self : Self) -> Unit {
         None => ()
       }
   }
+}
+
+///|
+/// `?grouppaths=1` — the same group-local path follows transform/visibility
+/// changes on either backend, remains hittable at opacity zero, and can be
+/// cleared and restored through the mounted facade.
+fn run_group_path_selftest(editor : Editor) -> Unit {
+  @driver.request_animation_frame_once(() => {
+    @driver.request_animation_frame_once(() => group_path_selftest_body(editor))
+  })
+}
+
+///|
+fn group_path_selftest_body(editor : Editor) -> Unit {
+  let log = @driver.console_log
+  let gid = match editor.group_id {
+    Some(gid) => gid
+    None => {
+      log("GROUP PATHS FAIL: missing named group")
+      log("GROUP PATHS SELFTEST DONE")
+      return
+    }
+  }
+  let original : @geom.Vec2 = { x: 100.0, y: 300.0, }
+  let moved : @geom.Vec2 = { x: 130.0, y: 340.0, }
+  let initial_ok = editor.mounted.hit_group_paths(gid, original).length() == 1
+  let transform_ok = editor.mounted.set_group_transform(
+      gid,
+      @geom.Mat3::translate(30.0, 40.0),
+    ) &&
+    editor.mounted.hit_group_paths(gid, original).length() == 0 &&
+    editor.mounted.hit_group_paths(gid, moved).length() == 1
+  let hidden_ok = editor.mounted.set_group_visible(gid, false) &&
+    editor.mounted.hit_group_paths(gid, moved).length() == 0
+  let shown_ok = editor.mounted.set_group_visible(gid, true) &&
+    editor.mounted.hit_group_paths(gid, moved).length() == 1
+  let opacity_ok = editor.mounted.set_group_opacity(gid, 0.0) &&
+    editor.mounted.hit_group_paths(gid, moved).length() == 1
+  let cleared_ok = editor.mounted.set_group_paths(gid, []) &&
+    editor.mounted.hit_group_paths(gid, moved).length() == 0
+  let restored_ok = editor.mounted.set_group_transform(
+      gid,
+      @geom.Mat3::identity(),
+    ) &&
+    editor.mounted.set_group_opacity(gid, 1.0) &&
+    editor.mounted.set_group_paths(gid, editor.group_paths) &&
+    editor.mounted.hit_group_paths(gid, original).length() == 1
+  let ok = initial_ok &&
+    transform_ok &&
+    hidden_ok &&
+    shown_ok &&
+    opacity_ok &&
+    cleared_ok &&
+    restored_ok
+  log(
+    "\{if ok { "GROUP PATHS PASS" } else { "GROUP PATHS FAIL" }}: initial=\{initial_ok} transform=\{transform_ok} hidden=\{hidden_ok} shown=\{shown_ok} opacity=\{opacity_ok} cleared=\{cleared_ok} restored=\{restored_ok}",
+  )
+  log("GROUP PATHS SELFTEST DONE")
 }
 
 ///|
@@ -575,8 +741,8 @@ fn pointer_drag(editor : Editor, i : Int32, dx : Double, dy : Double) -> Bool {
 /// Scene-space midpoint of edge `i`, derived from the live node model — the
 /// point the painted curve must pass through for that edge.
 fn Editor::edge_probe(self : Self, i : Int32) -> @geom.Vec2? {
-  guard i >= 0 && i < edge_pairs.length() else { return None }
-  let pair = edge_pairs[i]
+  guard i >= 0 && i < self.edges.length() else { return None }
+  let pair = self.edges[i]
   Some(edge_point_at(self.box(pair.0), self.box(pair.1), 0.5))
 }
 
@@ -607,6 +773,54 @@ fn run_cull_selftest(editor : Editor) -> Unit {
     let ok = cull_ok && hit_ok
     log(
       "\{if ok { "CULL PASS" } else { "CULL FAIL" }}: drawn_before=\{drawn_before} culled=\{!drawn_after} restored=\{restored} hit_hidden=\{hit_after is None} hit_restored=\{hit_restored is Some(_)}",
+    )
+    log("PATHS SELFTEST DONE")
+  })
+}
+
+///|
+/// `?pathhit=1` — click an edge: the path query identifies it (and the grid at
+/// path index 0), the first click selects without panning, the second click
+/// deletes it, and the deleted edge stops being hittable. Proves the
+/// path-level query drives node-editor selection while `hit_test` keeps
+/// ignoring paths.
+fn run_pathhit_selftest(editor : Editor) -> Unit {
+  let log = @driver.console_log
+  @driver.set_timeout(400, () => {
+    let probe = match editor.edge_probe(3) {
+      Some(p) => p
+      None => {
+        log("PATHHIT FAIL: edge 3 missing")
+        log("PATHS SELFTEST DONE")
+        return
+      }
+    }
+    let camera_before = editor.mounted.camera()
+    // Grid is path 0, so edge 3 is path index 4.
+    let hits = editor.mounted.hit_paths(probe)
+    let index_ok = hits.length() > 0 && hits[0].index == 4
+    // A point on a grid dot reports the grid, not an edge.
+    let grid_hit = editor.mounted.hit_paths({ x: 24.0, y: 24.0, })
+    let grid_ok = grid_hit.length() > 0 && grid_hit[0].index == 0
+    // The element hit stack still ignores paths: no node at this point.
+    let node_ok = editor.mounted.hit_test(probe) is None
+
+    editor.pointer_down(probe.x, probe.y)
+    let selected_ok = editor.selected_edge is Some(3)
+    let pan_ok = editor.mounted.camera().approx_eq(camera_before)
+
+    editor.pointer_down(probe.x, probe.y)
+    let deleted_ok = editor.edges.length() == 3 && editor.selected_edge is None
+    let gone_ok = editor.mounted.hit_paths(probe).length() == 0
+    let ok = index_ok &&
+      grid_ok &&
+      node_ok &&
+      selected_ok &&
+      pan_ok &&
+      deleted_ok &&
+      gone_ok
+    log(
+      "\{if ok { "PATHHIT PASS" } else { "PATHHIT FAIL" }}: edge_index=\{index_ok} grid_index=\{grid_ok} hit_test_ignores_paths=\{node_ok} selected=\{selected_ok} no_pan=\{pan_ok} deleted=\{deleted_ok} gone=\{gone_ok}",
     )
     log("PATHS SELFTEST DONE")
   })
@@ -743,9 +957,22 @@ fn main {
     node_ids.push(id)
     nodes.push(node)
   }
-  mounted.set_scene(
-    root=@core.SceneBuilder::group(@geom.Mat3::identity(), nodes),
-  )
+  let group_mode = @driver.js_int_param("grouppaths") == 1
+  let mut group_id : @core.NodeId? = None
+  let mut group_paths : Array[@core.ScenePath] = []
+  let root = if group_mode {
+    let group = builder.group_named(@geom.Mat3::identity(), nodes)
+    group_id = group.id()
+    group_paths = group_reference_paths()
+    group
+  } else {
+    @core.SceneBuilder::group(@geom.Mat3::identity(), nodes)
+  }
+  mounted.set_scene(root~)
+  match group_id {
+    Some(gid) => ignore(mounted.set_group_paths(gid, group_paths))
+    None => ()
+  }
 
   if @driver.js_int_param("cull") == 1 {
     mounted.set_cull(Some(120.0))
@@ -765,19 +992,27 @@ fn main {
     panning: false,
     pan_grab: { x: 0.0, y: 0.0, },
     pan_camera: @geom.Mat3::identity(),
+    edges: initial_edges(),
+    selected_edge: None,
+    group_id,
+    group_paths,
   }
   // Phase 2: grid at z=-1 and edges at z=0 join the same plan as the nodes.
   editor.sync_edges()
   editor.wire()
   @driver.console_log(
-    "paths: READY nodes=\{node_ids.length()} paths=\{edge_pairs.length() + 1}",
+    "paths: READY nodes=\{node_ids.length()} paths=\{editor.edges.length() + 1}",
   )
-  if @driver.js_int_param("selftest") == 1 {
+  if group_mode {
+    run_group_path_selftest(editor)
+  } else if @driver.js_int_param("selftest") == 1 {
     if use_overlay {
       run_overlay_selftest(editor)
     } else {
       run_selftest(editor)
     }
+  } else if @driver.js_int_param("pathhit") == 1 {
+    run_pathhit_selftest(editor)
   } else if @driver.js_int_param("drag") == 1 {
     // Checked before `cull` so `?cull=1&drag=1` exercises dragging with
     // culling enabled, instead of the cull check silently winning.

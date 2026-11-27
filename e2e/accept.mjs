@@ -291,6 +291,67 @@ const canvasChecks = [
         },
       ],
       [
+        'paths: edge hit, select, delete (I26)',
+        async () => {
+          await navigate(`${BASE}/cmd/paths/index.html?pathhit=1`, 900)
+          const text = await waitFor(['PATHHIT PASS', 'PATHS SELFTEST DONE'])
+          const m = /edge_index=(\w+) grid_index=(\w+)/.exec(text)
+          if (!m) throw new Error(`path hit selftest: ${text}`)
+          return 'hit_paths picks edge 3, first click selects, second deletes'
+        },
+      ],
+      [
+        'bench: split plan / execute / draw FFI (I27)',
+        async () => {
+          await navigate(`${BASE}/cmd/bench/index.html?n=20&split=1&run=${Date.now()}`, 900)
+          const text = await waitFor(['split=1', 'BENCH DONE'])
+          const line = text.split(' | ').find((s) => s.includes('split=1')) ?? ''
+          const fields = Object.fromEntries(
+            line.trim().split(/\s+/).map((token) => {
+              const i = token.indexOf('=')
+              return i < 0 ? [token, ''] : [token.slice(0, i), token.slice(i + 1)]
+            }),
+          )
+          const numbers = [
+            'avg_ms', 'plan_avg_ms', 'execute_avg_ms', 'draw_ffi_avg_ms',
+            'runner_avg_ms', 'plan_p50_ms', 'execute_p50_ms', 'draw_ffi_p50_ms',
+            'runner_p50_ms', 'plan_p95_ms', 'execute_p95_ms', 'draw_ffi_p95_ms',
+            'runner_p95_ms',
+          ]
+          for (const key of numbers) {
+            const value = Number(fields[key])
+            const directTiming = key === 'avg_ms' || key.startsWith('plan_') || key.startsWith('draw_ffi_')
+            // execute and runner subtract independent timings and may be slightly negative.
+            if (!Number.isFinite(value) || (directTiming && value < 0)) {
+              throw new Error(`bench split ${key}=${fields[key]}`)
+            }
+          }
+          if (Number(fields['ffi_calls/frame']) !== 20) {
+            throw new Error(`bench split ffi_calls/frame=${fields['ffi_calls/frame']}`)
+          }
+          const total = Number(fields.avg_ms)
+          const plan = Number(fields.plan_avg_ms)
+          const execute = Number(fields.execute_avg_ms)
+          const ffi = Number(fields.draw_ffi_avg_ms)
+          const runner = Number(fields.runner_avg_ms)
+          if (Math.abs(execute - (total - plan)) > 1e-9 ||
+              Math.abs(runner - (execute - ffi)) > 1e-9) {
+            throw new Error(`bench split accounting: ${line}`)
+          }
+          await navigate(`${BASE}/cmd/bench/index.html?n=20&run=${Date.now()}`, 900)
+          const plain = await waitFor(['BENCH DONE'])
+          if (plain.includes('split=1') || plain.includes('plan_avg_ms=')) {
+            throw new Error(`default bench unexpectedly split: ${plain}`)
+          }
+          await navigate(`${BASE}/cmd/bench/index.html?paths=20&split=1&run=${Date.now()}`, 900)
+          const paths = await waitFor(['split supports card mode only', 'BENCH DONE'])
+          if (!paths.includes('mode=paths')) {
+            throw new Error(`path bench did not complete: ${paths}`)
+          }
+          return 'all split fields finite; 20 FFI calls/frame; default unchanged'
+        },
+      ],
+      [
         'drag demo trusted drag',
         async () => {
           await navigate(`${BASE}/cmd/drag/index.html`, 900)
@@ -354,6 +415,50 @@ await check('overlay path bands (I24)', async () => {
     throw new Error(`overlay band canvases missing: ${text}`)
   }
   return `nodes=4/4 bands=${m[1]}`
+})
+
+await check('group paths: transforms + pixels + band order (I28)', async () => {
+  const sampleGroupPath = async (overlay) => {
+    await navigate(
+      `${BASE}/cmd/paths/index.html?grouppaths=1${overlay ? '&backend=overlay' : ''}`,
+      900,
+    )
+    const text = await waitFor(['GROUP PATHS PASS', 'GROUP PATHS SELFTEST DONE'])
+    if (!/initial=true transform=true hidden=true shown=true opacity=true cleared=true restored=true/.test(text)) {
+      throw new Error(`group path selftest: ${text}`)
+    }
+    return evalJs(`(() => {
+      const expected = [219, 39, 119, 255]
+      const pixelAt = (canvas, x, y) => {
+        const r = canvas.getBoundingClientRect()
+        const sx = canvas.width / r.width
+        const sy = canvas.height / r.height
+        return Array.from(canvas.getContext('2d').getImageData(x * sx, y * sy, 1, 1).data)
+      }
+      const same = (a) => a.length === 4 && a.every((v, i) => v === expected[i])
+      ${overlay ? `
+        const bands = Array.from(document.querySelectorAll('#overlay canvas'))
+        const band = bands.find((canvas) => same(pixelAt(canvas, 400, 300)))
+        const card = document.querySelector('#overlay form[data-node="2"]')
+        const bandZ = band ? Number(getComputedStyle(band).zIndex) || 0 : -1
+        const cardZ = card ? Number(getComputedStyle(card).zIndex) || 0 : -1
+        if (!band || !card || !(card.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING) || bandZ < cardZ) {
+          return { ok: false, bands: bands.length, bandZ, cardZ }
+        }
+        return { ok: true, bands: bands.length, bandZ, cardZ }
+      ` : `
+        const stage = document.querySelector('#stage')
+        return { ok: !!stage && same(pixelAt(stage, 400, 300)) }
+      `}
+    })()`)
+  }
+  const overlay = await sampleGroupPath(true)
+  if (!overlay.ok) throw new Error(`overlay group path pixel/order: ${JSON.stringify(overlay)}`)
+  if (supportsCanvas) {
+    const canvas = await sampleGroupPath(false)
+    if (!canvas.ok) throw new Error(`canvas group path pixel: ${JSON.stringify(canvas)}`)
+  }
+  return `${supportsCanvas ? 'canvas + ' : ''}overlay selftest, magenta pixel over card, bands=${overlay.bands}`
 })
 
 await check('fallback forced overlay + trusted drag', async () => {
