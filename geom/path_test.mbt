@@ -325,3 +325,116 @@ test "path: flatten of a fan of edges keeps every curve separate" {
   assert_true(ends[2].approx_eq({ x: 600.0, y: 138.5, }))
   assert_true(ends[3].approx_eq({ x: 600.0, y: 138.5, }))
 }
+
+///|
+test "path: subpaths split at MoveTo and close the previous one" {
+  let p = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .line_to({ x: 10.0, y: 0.0, })
+    .move_to({ x: 20.0, y: 0.0, })
+    .line_to({ x: 30.0, y: 0.0, })
+  let subs = p.subpaths()
+  assert_eq(subs.length(), 2)
+  assert_eq(subs[0].length(), 2)
+  assert_eq(subs[1].length(), 2)
+  assert_eq(subs[1][0].x, 20.0)
+}
+
+///|
+test "path: flatten equals the concatenation of subpaths" {
+  let p = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .cubic_to({ x: 10.0, y: 30.0, }, { x: 40.0, y: 30.0, }, { x: 50.0, y: 0.0, })
+    .move_to({ x: 60.0, y: 0.0, })
+    .line_to({ x: 70.0, y: 10.0, })
+  let flat = p.flatten()
+  let mut joined = 0
+  for sub in p.subpaths() {
+    joined += sub.length()
+  }
+  assert_eq(flat.length(), joined)
+}
+
+///|
+test "distance_to: gaps between subpaths do not count as geometry" {
+  let p = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .line_to({ x: 1.0, y: 0.0, })
+    .move_to({ x: 24.0, y: 0.0, })
+    .line_to({ x: 25.0, y: 0.0, })
+  // 12px from either dash: the midpoint is on the joined-up line but not on
+  // any drawn segment.
+  assert_eq(p.distance_to({ x: 12.0, y: 0.0, }), 11.0)
+  assert_eq(p.distance_to({ x: 0.5, y: 0.0, }), 0.0)
+  assert_eq(@geom.Path::new().distance_to({ x: 0.0, y: 0.0, }) > 1.0e300, true)
+}
+
+///|
+test "PathBuilder: matches the chained helpers command for command" {
+  let chained = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .line_to({ x: 10.0, y: 0.0, })
+    .quad_to({ x: 15.0, y: 5.0, }, { x: 20.0, y: 0.0, })
+    .cubic_to({ x: 25.0, y: -5.0, }, { x: 30.0, y: 5.0, }, { x: 35.0, y: 0.0, })
+    .circle({ x: 40.0, y: 0.0, }, 2.0)
+    .close()
+  let built = @geom.PathBuilder::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .line_to({ x: 10.0, y: 0.0, })
+    .quad_to({ x: 15.0, y: 5.0, }, { x: 20.0, y: 0.0, })
+    .cubic_to({ x: 25.0, y: -5.0, }, { x: 30.0, y: 5.0, }, { x: 35.0, y: 0.0, })
+    .circle({ x: 40.0, y: 0.0, }, 2.0)
+    .close()
+    .build()
+  assert_eq(built.length(), chained.length())
+  assert_true(built.approx_eq(chained))
+}
+
+///|
+test "PathBuilder: build copies, and the builder stays independently usable" {
+  let builder = @geom.PathBuilder::new().move_to({ x: 0.0, y: 0.0, })
+  let first = builder.build()
+  assert_eq(first.length(), 1)
+  // Extending the builder must not retroactively grow a path already produced.
+  let _ = builder.line_to({ x: 10.0, y: 0.0, })
+  assert_eq(first.length(), 1)
+  assert_eq(builder.length(), 2)
+  assert_eq(builder.build().length(), 2)
+}
+
+///|
+test "PathBuilder: with_capacity and add_path/add_cmds keep one pass" {
+  let head = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .line_to({ x: 1.0, y: 0.0, })
+  let builder = @geom.PathBuilder::with_capacity(8)
+    .add_path(head)
+    .add_cmds([@geom.LineTo(p={ x: 2.0, y: 0.0, })])
+  // add_path copies the source list, so mutating it later is not observed.
+  let tail = @geom.Path::new().line_to({ x: 99.0, y: 0.0, })
+  let _ = builder.add_path(tail)
+  assert_eq(builder.length(), 4)
+  assert_eq(builder.build().length(), 4)
+  assert_eq(@geom.PathBuilder::new().build().length(), 0)
+}
+
+///|
+test "PathBuilder: large paths stay linear (guards the O(n^2) chained helper)" {
+  // 20 000 commands: the chained helpers would copy ~2e8 entries here. This
+  // asserts the builder is usable at that size at all; the benchmark in
+  // `cmd/bench` reports the actual numbers.
+  let builder = @geom.PathBuilder::with_capacity(20000)
+  let mut i = 0
+  while i < 20000 {
+    let _ = builder.line_to({ x: i.to_double(), y: 0.0, })
+    i = i + 1
+  }
+  let path = builder.build()
+  assert_eq(path.length(), 20000)
+  // Geometry queries still work on the result.
+  match path.bounds() {
+    // Commands run from x=0 to x=19999, so the bounds span 19999.
+    Some(box) => assert_true((box.width - 19999.0).abs() < 1.0e-9)
+    None => fail("expected bounds")
+  }
+}

@@ -56,6 +56,7 @@ pub fn Path::circle(Self, Vec2, Double) -> Self
 pub fn Path::close(Self) -> Self
 pub fn Path::concat(Self, Self) -> Self
 pub fn Path::cubic_to(Self, Vec2, Vec2, Vec2) -> Self
+pub fn Path::distance_to(Self, Vec2, tolerance? : Double) -> Double
 pub fn Path::flatten(Self, tolerance? : Double) -> Array[Vec2]
 pub fn Path::from_cmds(Array[PathCmd]) -> Self
 pub fn Path::is_empty(Self) -> Bool
@@ -64,7 +65,25 @@ pub fn Path::line_to(Self, Vec2) -> Self
 pub fn Path::move_to(Self, Vec2) -> Self
 pub fn Path::new() -> Self
 pub fn Path::quad_to(Self, Vec2, Vec2) -> Self
+pub fn Path::subpaths(Self, tolerance? : Double) -> Array[Array[Vec2]]
 pub fn Path::transformed(Self, Mat3) -> Self
+
+pub struct PathBuilder {
+  // private fields
+}
+pub fn PathBuilder::add_cmds(Self, Array[PathCmd]) -> Self
+pub fn PathBuilder::add_path(Self, Path) -> Self
+pub fn PathBuilder::arc(Self, Vec2, Double, Double, Double, Bool) -> Self
+pub fn PathBuilder::build(Self) -> Path
+pub fn PathBuilder::circle(Self, Vec2, Double) -> Self
+pub fn PathBuilder::close(Self) -> Self
+pub fn PathBuilder::cubic_to(Self, Vec2, Vec2, Vec2) -> Self
+pub fn PathBuilder::length(Self) -> Int32
+pub fn PathBuilder::line_to(Self, Vec2) -> Self
+pub fn PathBuilder::move_to(Self, Vec2) -> Self
+pub fn PathBuilder::new() -> Self
+pub fn PathBuilder::quad_to(Self, Vec2, Vec2) -> Self
+pub fn PathBuilder::with_capacity(Int32) -> Self
 
 #derive(@debug.Debug)
 pub(all) enum PathCmd {
