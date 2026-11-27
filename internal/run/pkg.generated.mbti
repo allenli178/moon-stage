@@ -1,0 +1,32 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "allenli178/moon-stage/internal/run"
+
+import {
+  "allenli178/moon-stage/geom",
+}
+
+// Values
+pub fn clip_path_for(Array[(@geom.Mat3, @geom.Rect)], @geom.Mat3) -> String
+
+pub fn clips_allow(Array[(@geom.Mat3, @geom.Rect)], @geom.Vec2) -> Bool
+
+pub fn element_matrix(@geom.Rect, @geom.Size) -> @geom.Mat3
+
+pub fn is_faded(Double) -> Bool
+
+pub fn matrix_transform(@geom.Mat3, @geom.Size, @geom.Size) -> String
+
+pub fn opacity_product(Map[Int32, Double], Int32) -> Double
+
+pub fn snapshot(Map[Int32, (@geom.Mat3, @geom.Rect)], Int32) -> Array[(@geom.Mat3, @geom.Rect)]
+
+pub fn translate_scale_transform(@geom.Rect, @geom.Size) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+pub type Clip = (@geom.Mat3, @geom.Rect)
+
+// Traits
