@@ -189,21 +189,14 @@ fn OverlayStage::repaint(self : Self) -> Unit {
         order = self.flush_band(pending, pending_clips, pending_alphas, order)
         guard self.elements.get(id.value) is Some(el) else { continue }
         guard self.natural.get(id.value) is Some(nat) else { continue }
-        let sx = if nat.width > 0.0 { dest.width / nat.width } else { 1.0 }
-        let sy = if nat.height > 0.0 { dest.height / nat.height } else { 1.0 }
-        el.set_style(
-          "transform",
-          "translate(\{dest.x}px, \{dest.y}px) scale(\{sx}, \{sy})",
-        )
+        el.set_style("transform", @run.translate_scale_transform(dest, nat))
         el.set_style("zIndex", order.to_string())
         el.set_style("visibility", "visible")
         el.set_style(
           "opacity",
           opacity_product(opacity_stack, opacity_depth).to_string(),
         )
-        let m_elem = @geom.Mat3::translate(dest.x, dest.y).mul(
-          @geom.Mat3::scale(sx, sy),
-        )
+        let m_elem = @run.element_matrix(dest, nat)
         self.apply_clip(el, id.value, clip_stack, clip_depth, m_elem)
         dests[id.value] = dest
         order += 1
@@ -212,14 +205,9 @@ fn OverlayStage::repaint(self : Self) -> Unit {
         order = self.flush_band(pending, pending_clips, pending_alphas, order)
         guard self.elements.get(id.value) is Some(el) else { continue }
         guard self.natural.get(id.value) is Some(nat) else { continue }
-        let sx = if nat.width > 0.0 { size.width / nat.width } else { 1.0 }
-        let sy = if nat.height > 0.0 { size.height / nat.height } else { 1.0 }
         // CSS matrix() uses the same a,b,c,d,e,f layout; the trailing scale
         // maps the element's natural box onto the scene size first.
-        el.set_style(
-          "transform",
-          "matrix(\{m.a}, \{m.b}, \{m.c}, \{m.d}, \{m.e}, \{m.f}) scale(\{sx}, \{sy})",
-        )
+        el.set_style("transform", @run.matrix_transform(m, size, nat))
         el.set_style("zIndex", order.to_string())
         el.set_style("visibility", "visible")
         el.set_style(
@@ -283,16 +271,7 @@ fn clip_snapshot(
   stack : Map[Int32, (@geom.Mat3, @geom.Rect)],
   depth : Int32,
 ) -> Array[(@geom.Mat3, @geom.Rect)] {
-  let out : Array[(@geom.Mat3, @geom.Rect)] = []
-  let mut i = 1
-  while i <= depth {
-    match stack.get(i) {
-      Some(clip) => out.push(clip)
-      None => ()
-    }
-    i += 1
-  }
-  out
+  @run.snapshot(stack, depth)
 }
 
 ///|
@@ -431,16 +410,7 @@ fn apply_clip_stack(
 ///|
 /// Product of the active opacity stack (1.0 when empty).
 fn opacity_product(stack : Map[Int32, Double], depth : Int32) -> Double {
-  let mut alpha = 1.0
-  let mut i = 1
-  while i <= depth {
-    match stack.get(i) {
-      Some(value) => alpha = alpha * value
-      None => ()
-    }
-    i += 1
-  }
-  alpha
+  @run.opacity_product(stack, depth)
 }
 
 ///|
@@ -477,20 +447,7 @@ fn clip_path_for(
   clips : Array[(@geom.Mat3, @geom.Rect)],
   m_elem : @geom.Mat3,
 ) -> String {
-  let poly = @geom.clip_polygon_in_space(clips, m_elem)
-  if poly.length() < 3 {
-    return "polygon(0px 0px, 0px 0px, 0px 0px)"
-  }
-  let mut out = "polygon("
-  let mut i = 0
-  for p in poly {
-    if i > 0 {
-      out += ", "
-    }
-    out += "\{p.x}px \{p.y}px"
-    i += 1
-  }
-  out + ")"
+  @run.clip_path_for(clips, m_elem)
 }
 
 ///|
@@ -619,6 +576,30 @@ pub fn OverlayStage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
 }
 
 ///|
+/// Stroke paths within `tolerance` screen CSS pixels of `css`, front-most
+/// first. Same pure query as `Stage::hit_paths`; the overlay backend has no
+/// canvas geometry involved, so paths behave identically on both backends.
+pub fn OverlayStage::hit_paths(
+  self : Self,
+  css : @geom.Vec2,
+  tolerance~ : Double = 4.0,
+) -> Array[@core.PathHit] {
+  self.scene.hit_paths(css, tolerance~)
+}
+
+///|
+/// Strokes group paths within `tolerance` screen CSS pixels of `css`, honoring
+/// the owner's inherited transform, clipping, and visibility.
+pub fn OverlayStage::hit_group_paths(
+  self : Self,
+  id : @core.NodeId,
+  css : @geom.Vec2,
+  tolerance~ : Double = 4.0,
+) -> Array[@core.PathHit] {
+  self.scene.hit_group_paths(id, css, tolerance~)
+}
+
+///|
 /// Sets the camera and repaints the overlay (no paint event exists here).
 pub fn OverlayStage::set_camera(self : Self, m : @geom.Mat3) -> Unit {
   self.scene.set_camera(m)
@@ -682,6 +663,22 @@ pub fn OverlayStage::set_paths(
 ) -> Unit {
   self.scene.set_paths(paths)
   self.repaint()
+}
+
+///|
+/// Replaces a named group's paths and repaints. Returns false without mutation
+/// for unknown ids, element ids, and structural groups without ids.
+pub fn OverlayStage::set_group_paths(
+  self : Self,
+  id : @core.NodeId,
+  paths : Array[@core.ScenePath],
+) -> Bool {
+  if self.scene.set_group_paths(id, paths) {
+    self.repaint()
+    true
+  } else {
+    false
+  }
 }
 
 ///|

@@ -525,21 +525,38 @@ pub fn Stage::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
 }
 
 ///|
+/// Stroke paths within `tolerance` screen CSS pixels of `css`, front-most
+/// first (larger `z`, then later array index). Paths never occupy a hit-stack
+/// slot, so this is the path-level counterpart of `hit_test` rather than a
+/// replacement: a point can hit an element and an edge at the same time.
+pub fn Stage::hit_paths(
+  self : Self,
+  css : @geom.Vec2,
+  tolerance~ : Double = 4.0,
+) -> Array[@core.PathHit] {
+  self.scene.hit_paths(css, tolerance~)
+}
+
+///|
+/// Strokes group paths within `tolerance` screen CSS pixels of `css`, honoring
+/// the owner's inherited transform, clipping, and visibility.
+pub fn Stage::hit_group_paths(
+  self : Self,
+  id : @core.NodeId,
+  css : @geom.Vec2,
+  tolerance~ : Double = 4.0,
+) -> Array[@core.PathHit] {
+  self.scene.hit_group_paths(id, css, tolerance~)
+}
+
+///|
 /// Snapshot of the active clip stack (depth entries) for one element.
+/// The traversal itself is pure and unit-tested in `internal/run`.
 fn clip_snapshot(
   stack : Map[Int32, (@geom.Mat3, @geom.Rect)],
   depth : Int32,
 ) -> Array[(@geom.Mat3, @geom.Rect)] {
-  let out : Array[(@geom.Mat3, @geom.Rect)] = []
-  let mut i = 1
-  while i <= depth {
-    match stack.get(i) {
-      Some(clip) => out.push(clip)
-      None => ()
-    }
-    i += 1
-  }
-  out
+  @run.snapshot(stack, depth)
 }
 
 ///|
@@ -548,16 +565,7 @@ fn clip_snapshot(
 fn Stage::clips_allow(self : Self, id_value : Int32, css : @geom.Vec2) -> Bool {
   match self.clips.get(id_value) {
     None => true
-    Some(list) => {
-      for clip in list {
-        let (m, rect) = clip
-        match m.inverse() {
-          Some(inv) => if !rect.contains_point(inv.apply(css)) { return false }
-          None => return false
-        }
-      }
-      true
-    }
+    Some(list) => @run.clips_allow(list, css)
   }
 }
 
@@ -593,6 +601,23 @@ pub fn Stage::set_paths(self : Self, paths : Array[@core.ScenePath]) -> Unit {
   self.scene.set_paths(paths)
   self.repaint()
   self.canvas.request_paint()
+}
+
+///|
+/// Replaces a named group's paths and repaints. Returns false without mutation
+/// for unknown ids, element ids, and structural groups without ids.
+pub fn Stage::set_group_paths(
+  self : Self,
+  id : @core.NodeId,
+  paths : Array[@core.ScenePath],
+) -> Bool {
+  if self.scene.set_group_paths(id, paths) {
+    self.repaint()
+    self.canvas.request_paint()
+    true
+  } else {
+    false
+  }
 }
 
 ///|

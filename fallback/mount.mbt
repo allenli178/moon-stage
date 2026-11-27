@@ -137,6 +137,31 @@ pub fn Mounted::hit_test(self : Self, css : @geom.Vec2) -> @core.NodeId? {
 }
 
 ///|
+pub fn Mounted::hit_paths(
+  self : Self,
+  css : @geom.Vec2,
+  tolerance~ : Double = 4.0,
+) -> Array[@core.PathHit] {
+  match self {
+    Canvas(stage) => stage.hit_paths(css, tolerance~)
+    Overlay(stage) => stage.hit_paths(css, tolerance~)
+  }
+}
+
+///|
+pub fn Mounted::hit_group_paths(
+  self : Self,
+  id : @core.NodeId,
+  css : @geom.Vec2,
+  tolerance~ : Double = 4.0,
+) -> Array[@core.PathHit] {
+  match self {
+    Canvas(stage) => stage.hit_group_paths(id, css, tolerance~)
+    Overlay(stage) => stage.hit_group_paths(id, css, tolerance~)
+  }
+}
+
+///|
 pub fn Mounted::set_camera(self : Self, m : @geom.Mat3) -> Unit {
   match self {
     Canvas(stage) => stage.set_camera(m)
@@ -161,6 +186,18 @@ pub fn Mounted::set_group_transform(
   match self {
     Canvas(stage) => stage.set_group_transform(id, m)
     Overlay(stage) => stage.set_group_transform(id, m)
+  }
+}
+
+///|
+pub fn Mounted::set_group_paths(
+  self : Self,
+  id : @core.NodeId,
+  paths : Array[@core.ScenePath],
+) -> Bool {
+  match self {
+    Canvas(stage) => stage.set_group_paths(id, paths)
+    Overlay(stage) => stage.set_group_paths(id, paths)
   }
 }
 
