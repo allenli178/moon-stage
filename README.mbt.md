@@ -237,17 +237,142 @@ holds `MoveTo` / `LineTo` / `QuadTo` / `CubicTo` / `Arc` / `Close`, with pure
 `bounds`, `flatten` and `polyline_distance` helpers, so hit geometry, bounds
 and the drawn pixels all come from one model.
 
+Building a path with the chained helpers (`Path::new().move_to(..).line_to(..)`)
+copies the command list once per call, so chaining n commands is Θ(n²). That is
+fine for a handful of commands, but a grid or an edge layer must use
+`PathBuilder`, which appends in one pass and matches `Path::from_cmds`:
+
+```mbt check
+///|
+test {
+  let builder = @geom.PathBuilder::with_capacity(4)
+  let _ = builder.move_to({ x: 0.0, y: 0.0, }).line_to({ x: 10.0, y: 0.0, })
+  let path = builder.build()
+  debug_inspect(path.length(), content="2")
+  // The builder copies on `build`, so it stays usable afterwards.
+  let _ = builder.line_to({ x: 20.0, y: 0.0, })
+  debug_inspect(builder.build().length(), content="3")
+}
+```
+
+Measured on the js target (10 000 commands, median): chained helpers 218.7 ms
+vs `PathBuilder` 0.139 ms — about 1580x, with `Path::from_cmds` (0.140 ms)
+unchanged. `cmd/paths` builds its dot grid this way.
+
+Ownership: `Scene::set_paths` copies the array, but each `ScenePath` keeps its
+`Path` by value and `Path.cmds` is a shared array, so treat a submitted path as
+immutable.
+
 Two routes exist on purpose:
 
 | route | API | use |
 |---|---|---|
-| plan paths | `Scene::set_paths` | art that must interleave with nodes in `z` (grids, edges) |
+| plan paths | `Scene::set_paths` | root-level art that must interleave with root children in `z` (grids, edges) |
+| group paths | `Scene::set_group_paths` | art owned by a named `Group`/`Clip`, interleaved with that group's immediate children |
 | standalone layer | `@stage.PathLayer` | chrome that must stay out of the scene plan (minimaps, guides, debug overlays) |
+
+Group paths are an independent list, not a new `SceneNode` variant. They inherit
+`camera × ancestors × owner × ScenePath.m`, plus the owner's clip, visibility
+and opacity. Children win equal-`z` ties; paths retain array order. At the root,
+the equal-`z` priority is root children → root-owned paths → legacy `set_paths`.
+The setter copies the array, returns `false` for unknown/element/structural ids,
+and an empty list removes the owner's paths:
+
+```mbt check
+///|
+test {
+  let builder = @core.SceneBuilder::new()
+  let card = builder.html(
+    @core.HtmlProps::make(size={ width: 120.0, height: 60.0, }, z=0.0),
+  )
+  let group = builder.group_named(@geom.Mat3::translate(20.0, 30.0), [card])
+  guard group.id() is Some(gid) else { fail("named group has no id") }
+  let scene = @core.Scene::new(root=group)
+  assert_true(
+    scene.set_group_paths(gid, [
+      @core.ScenePath::stroke(
+        path=@geom.Path::new()
+          .move_to({ x: 0.0, y: 0.0, })
+          .line_to({ x: 100.0, y: 0.0, }),
+        style=@core.PathStrokeStyle::make(color="#db2777", line_width=2.0),
+      ),
+    ]),
+  )
+  let plan = scene.plan_paint({
+    size: { width: 400.0, height: 300.0, },
+    dpr: 1.0,
+  })
+  debug_inspect(plan.ops.length(), content="2")
+  assert_true(plan.ops[0] is @core.DrawElement(..))
+  assert_true(plan.ops[1] is @core.StrokePath(..))
+  debug_inspect(
+    scene.hit_group_paths(gid, { x: 70.0, y: 30.0, }).length(),
+    content="1",
+  )
+}
+```
 
 On the overlay backend, a run of consecutive path ops becomes one absolutely
 positioned band canvas whose `z-index` sits between the cards around it, so
 `?backend=overlay` interleaves paths and cards the same way the canvas
 backend does (`cmd/paths/?backend=overlay`).
+
+### Path hit testing
+
+Elements and paths answer different questions: `hit_test` walks the element
+hit stack, `hit_paths` measures distance to stroke geometry. Both take canvas
+CSS pixels, so a pointer handler can ask both at once and decide which wins.
+
+```mbt check
+///|
+test {
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), []),
+  )
+  scene.set_paths([
+    @core.ScenePath::stroke(
+      path=@geom.Path::new()
+        .move_to({ x: 0.0, y: 0.0, })
+        .line_to({ x: 100.0, y: 0.0, }),
+      style=@core.PathStrokeStyle::make(color="#7a8aa8", line_width=2.0),
+    ),
+  ])
+  let hits = scene.hit_paths({ x: 50.0, y: 3.0, })
+  debug_inspect(hits.length(), content="1")
+  debug_inspect(hits[0].index, content="0")
+  // 6px away: past the default 4px screen tolerance + 1px half width.
+  debug_inspect(scene.hit_paths({ x: 50.0, y: 6.0, }).length(), content="0")
+}
+```
+
+`tolerance` is a **screen-space** radius (default 4 CSS px) converted per path
+by the scale of `camera × ScenePath.m`, so an edge stays equally clickable at
+every zoom level. Half the stroke width is added in local units. Hits are
+front-most first (larger `z`, then later array index), and `PathHit.distance`
+is the centre-line distance in screen pixels. `Path` splits at `MoveTo`
+(`subpaths` / `distance_to`), so disconnected subpaths never create phantom
+segments between them — a dot grid is dots, not a zig-zag. Dashes are ignored
+(gaps are hittable) and fills are not reported yet: the path model has no
+point-in-polygon test.
+
+Root-path hits follow the same visibility rules as painting: hiding the root
+`Group`/`Clip` suppresses them, and a root `Clip` filters the query point after
+inverse mapping through `camera ×` the group's current transform (including
+`replace_group`). Group opacity and nested group visibility do not filter root
+paths; a singular clip transform reports no hit.
+
+`hit_group_paths(gid, point, tolerance~)` queries only that exact owner's list.
+It composes the camera, every ancestor and the owner transform, filters the point
+through every inherited clip, and suppresses hits when the owner or an ancestor
+is hidden. Opacity (including zero) and viewport culling do not filter hits, and
+singular transforms report none. `PathHit.index` is local to the owner's list.
+`Stage`, `OverlayStage` and `Mounted` forward both path setters and queries.
+
+Paths still never enter `hit_stack`. Keeping the queries separate preserves the
+0.1 hit semantics: `hit_test` keeps answering "which element", `hit_paths`
+answers "which edge", and neither commandeers the other. The `cmd/paths` demo
+uses this to select an edge (first click) and delete it (second click) while
+node drags stay on `hit_test`.
 
 ### Viewport culling
 
@@ -256,7 +381,7 @@ for:
 
 ```mbt nocheck
 stage.set_cull(Some(120.0))  // CSS-pixel margin, enables culling
-stage.set_cull(None)         // back to drawing every leaf
+stage.set_cull(None)         // back to drawing everything
 ```
 
 With it on, an `Html` leaf whose scene AABB misses the viewport expanded by
@@ -269,8 +394,20 @@ is re-emitted instead of assumed stale.
 The margin is hysteresis: panning by less than the margin does not flip
 membership, so a continuous gesture does not re-bind elements on every pointer
 move. 64-200 px suits a pan/zoom canvas. Culling only skips leaves — groups
-and clips always recurse, and paths are never culled, which keeps the choice
-conservative and easy to reason about.
+and clips always recurse.
+
+Root and group paths are culled too, by their own rule: the path's conservative
+`bounds`, inflated by the Canvas2D miter limit (5 × line width from a vertex),
+is transformed by the fully composed path matrix (`camera × ScenePath.m` for
+legacy root paths, plus inherited group transforms for group paths) and tested
+against the same expanded viewport. A thick edge whose centre line sits just
+outside the viewport still draws; off-screen edges emit no
+`StrokePath`/`FillPath` at all. Paths carry no browser geometry, so a culled path
+needs no `ClearGeometry` and nothing to rebuild when it returns. Path-only boards measure the effect (`cmd/bench`
+`?paths=10000&cull=1`, submission side, p50/p95): 10000 edges 1.80/2.50 ms →
+1.20/2.10 ms; 20000 edges 3.70/5.80 ms → 2.10/3.70 ms. Those frames have no
+element snapshots, so the absolute cost stays far below the card numbers
+above; the ratio is the point.
 
 ### Choosing a backend
 
@@ -318,8 +455,8 @@ from that element while the event still bubbles to the canvas.
 | camera | `moon build --target js cmd/camera` | pan/zoom camera, zoom-at-cursor, named column group, clip group; `?selftest=1` `?group=1` `?clip=1` |
 | kanban | `moon build --target js cmd/kanban` | rubber-band multi-select, card/column drag, camera pan+zoom+fit, Ctrl+F; `?selftest=1` `?diff=1` `?hit=1` `?sizes=1` `?rotate=1` `?columns=1` `?cam=1` `?fit=1` `?hide=1` `?opacity=1` |
 | whiteboard | `moon build --target js cmd/whiteboard` | infinite canvas: notes/shapes/text, marquee, handle resize+rotate, undo/redo, z-order, localStorage; `?selftest=1` (26 checks) |
-| paths | `moon build --target js cmd/paths` | interactive node editor: drag a node and its edges follow, drag empty space to pan; `?selftest=1` (pixels/hit/PathLayer), `?drag=1` (edges re-attach), `?cull=1` culling, `?backend=overlay` band canvases |
-| bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput; `?spread=1` spreads the cards over a wide board; `?cull=1&margin=120` compares culling on/off; reports p50/p95/max |
+| paths | `moon build --target js cmd/paths` | interactive node editor: drag a node and its edges follow, click an edge to select it and click again to delete it, drag empty space to pan; `?selftest=1` (pixels/hit/PathLayer), `?pathhit=1` (edge select/delete), `?drag=1` (edges re-attach), `?cull=1` culling, `?grouppaths=1` group-owned reference line + transform/visibility/opacity/hit checks, `?backend=overlay` band canvases |
+| bench | `moon build --target js cmd/bench` | `?n=1000` / `?n=5000` throughput; `?spread=1` spreads the cards over a wide board; `?cull=1&margin=120` compares culling on/off; `?split=1` adds approximate plan/execute/draw-FFI/runner avg/p50/p95; reports p50/p95/max |
 | glass | `moon build --target js cmd/glass` | WebGPU texture path, manual geometry sync (I5-3D) |
 
 Chrome 158 runs these without flags (verified on macOS). On older Chrome,
@@ -330,7 +467,7 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 
 | # | invariant | where |
 |---|---|---|
-| I1 | plan == hand derivation; deterministic | pure MoonBit, 87 tests |
+| I1 | plan == hand derivation; deterministic | pure MoonBit, 151 tests |
 | I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
 | I3 | hit stack follows draw order; `preserveHitTestOrder` keeps an existing slot (pure model + tests) | pure MoonBit |
 | I4 | browser `getElementTransform` == derived CSS transform (11/11 nodes: 8 cards + 3 column headers) | headless Chrome 158 (`kanban/?selftest=1`) |
@@ -355,18 +492,36 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 | I23 | culling: an off-screen leaf drops out of `dest_of` and `hit_test`, and its geometry is restored when the camera returns | headless Chrome 158 (`paths/?cull=1`) — PASS |
 | I24 | overlay paths: one band canvas is created between the cards and every node keeps a dest | headless Chrome 158 (`paths/?backend=overlay&selftest=1`) — PASS |
 | I25 | dragging a node moves its dest, re-derives the edges attached to it, and leaves unrelated edges untouched | headless Chrome 158 (`paths/?drag=1`) — PASS |
+| I26 | `hit_paths` identifies the clicked edge (index 4, grid is 0), first click selects without panning, second click deletes it and it stops being hittable; `hit_test` still ignores paths | headless Chrome 158 (`paths/?pathhit=1`) — PASS |
+| I27 | split benchmark reports finite plan/execute/draw-FFI/runner avg/p50/p95 fields, exact accounting and 20 FFI calls/frame; default output stays unsplit and path mode warns that split is card-only | headless Edge 158 (`bench/?n=20&split=1`) — PASS |
+| I28 | group paths follow transform/visibility/opacity, clear and restore through `Mounted`; the magenta line paints above a card and the overlay band follows that card | headless Edge 158 (`paths/?grouppaths=1`, canvas + forced overlay) — PASS |
 
 Differential test: the same scene runs through BOTH backends (canvas
 snapshots and DOM overlay); element positions agree 4/4, before and after a
 drag (`kanban/?diff=1`).
 
-`e2e/accept.mjs` runs the whole matrix against a headless Chrome over CDP
-(Node ≥ 22 for the built-in WebSocket; one command after serving the repo and
-opening a debugging port). It skips
-the canvas checks when `drawElementImage` is missing and always exercises the
-overlay runner, so the fallback stays covered on browsers without the API.
-`.github/workflows/ci.yml` runs `moon check --deny-warn`, `moon test`, the JS
-build and that suite on every push/PR.
+Run the full local acceptance suite with:
+
+```bash
+./e2e/local.sh
+```
+
+The script requires MoonBit, Node ≥ 22, Python 3 and `curl`. It finds Chrome or
+Edge on `PATH` (also in the standard macOS Applications locations), builds and
+copies all nine JS demos, starts a loopback HTTP server and a headless browser
+with a temporary profile, then runs the whole 27-check matrix. Both ports must
+be free; the script rejects conflicts before building. Override `BROWSER`,
+`HTTP_PORT` (default 8765) or `CDP_PORT` (default 9333) as needed. Acceptance has
+a 90-second overall deadline. Exit, failure and interruption clean up only the
+processes and temporary files it started; failed runs print the HTTP/browser
+log tails.
+
+To drive `e2e/accept.mjs` directly, serve the repo and open a Chrome/Edge CDP
+port yourself (Node ≥ 22 provides WebSocket). It skips canvas checks when
+`drawElementImage` is missing and always exercises the overlay runner. Set
+`REQUIRE_CANVAS=1` to make that absence fail, or `SIMULATE_NO_CANVAS=1` to test
+the fallback on a capable browser. `.github/workflows/ci.yml` is unchanged and
+runs its explicit build/setup plus this suite on every push/PR.
 
 Benchmark (real-clock, CDP; initial headless-Edge run, then re-run on
 Chrome 158 / macOS): 1000 cards = 0.8 / 0.86 ms per frame (1000
@@ -399,6 +554,49 @@ element for replan + `drawElementImage`. `hit_stack_next` is linear too; the
 previous copy-per-move implementation made the 5k piled run 154 ms instead of
 8 ms.
 
+### Split attribution (`?split=1`)
+
+`cmd/bench/?split=1` keeps a mirror `Scene` synchronized with the cards and
+times its pure `plan_paint` separately. `execute` is the remaining time inside
+`Stage::set_props`; a page-local wrapper times and counts
+`drawElementImage`; `runner = execute - draw_ffi`. Each component reports
+avg/p50/p95. This is approximate attribution, not a `Stage` profiler: the
+wrapper adds two `performance.now()` calls per draw, the mirror plan is not the
+same allocation profile as the runner's internal plan, and asynchronous
+raster/composite work after the measured call is excluded. Because the components
+are timed independently, derived `execute`/`runner` values can be slightly
+negative on tiny scenes; I27 checks finite values and exact accounting rather
+than requiring a nonnegative residual. The split total
+also starts at `set_props`, while default mode includes the preceding props
+lookup and matrix construction.
+
+Fresh release-build measurements (Edge 158.0.4370.33 / macOS 27.2.1 / Apple M5,
+1000×900 viewport, 240 frames for 1k and 60 for larger scenes):
+
+| scene | default avg | plan avg (p50/p95) | execute avg (p50/p95) | draw FFI avg (p50/p95) | runner avg (p50/p95) | FFI calls/frame |
+|---|---:|---:|---:|---:|---:|---:|
+| 1k cards, piled | 1.16 ms | 0.28 (0.30/0.40) | 1.01 (1.00/1.20) | 0.60 (0.60/0.80) | 0.41 (0.40/0.80) | 1 000 |
+| 5k cards, piled | 24.69 ms | 2.16 (2.10/2.70) | 24.09 (23.90/25.10) | 21.80 (21.90/22.80) | 2.29 (2.30/3.30) | 5 000 |
+| 10k cards, spread | 14.61 ms | 4.57 (4.40/5.40) | 11.32 (11.40/12.70) | 7.82 (7.80/8.70) | 3.50 (3.60/4.80) | 10 000 |
+| 50k cards, spread | 99.26 ms | 31.33 (30.00/35.20) | 75.34 (72.50/91.30) | 44.51 (44.00/50.10) | 30.82 (27.00/43.90) | 50 000 |
+| 10k cards, spread, cull 120 | 1.73 ms | 1.28 (1.20/1.80) | 0.53 (0.50/1.00) | 0.32 (0.30/0.50) | 0.21 (0.20/0.80) | 441 |
+| 50k cards, spread, cull 120 | 12.88 ms | 8.83 (7.70/11.90) | 4.37 (3.70/8.60) | 2.24 (2.20/2.80) | 2.13 (1.30/6.30) | 2 016 |
+
+All component values are milliseconds; parentheses are p50/p95. In paired
+runs, the instrumented total was about 3-11% above default mode, so use these
+numbers for attribution rather than as replacement throughput figures. They
+show why FFI batching is attractive when most cards are visible (draw FFI is
+~83% of the 5k piled split total), but not sufficient by itself on a wide 50k
+board (~42% FFI, ~29% plan, ~29% runner). With culling at 50k, planning becomes
+~67% of the split total and draw FFI only ~17%.
+
+T5 group-path A/B (same source and release profile, Edge 158 / Apple M5,
+three-run medians, no group paths installed): restoring the old root two-way
+merge as the baseline gave 5k piled `avg_ms` 23.51 → 23.57 and plan 2.07 →
+2.08 ms; 10k spread with culling gave `avg_ms` 1.63 → 1.64 and plan 1.20 →
+1.20 ms. Empty owner lists take the original fast path; only non-empty group
+path lists pay for the additional merge.
+
 ## Known boundaries
 
 - `extern "js"` is js-backend-only in the current toolchain; `geom`/`core`
@@ -426,12 +624,15 @@ previous copy-per-move implementation made the 5k piled run 154 ms instead of
 - Group opacity is per-element alpha, not offscreen layer compositing: two
   overlapping children of a 0.5 group do not blend as one layer (I19/I20
   verify the per-element behaviour both backends agree on).
-- Paths are root-level only: `ScenePath` interleaves with the root children,
-  not with nodes inside a `Group`/`Clip`. Fold the group transform into
-  `ScenePath.m` to place a path inside it.
-- Path hit testing is not built in: a `StrokePath`/`FillPath` never enters
-  `hit_stack`. Use `@geom.polyline_distance` on a flattened path, or a separate
-  hit geometry, when edges must be clickable.
+- Legacy `set_paths` entries remain root-level and camera-only. Use
+  `set_group_paths` for paths that must inherit a named group's transform,
+  clip, visibility or opacity; structural groups without ids cannot own paths.
+- Path hit testing is a query, not event routing: `hit_paths` and
+  `hit_group_paths` report strokes within a screen-pixel tolerance, but fills
+  are unsupported (no point-in-polygon in the path model), dashes are ignored,
+  and paths still never enter `hit_stack`. Pair either query with `hit_test`,
+  or use your own `@geom.polyline_distance` geometry, when edges must be
+  clickable.
 
 ## API stability
 
@@ -458,6 +659,16 @@ Added in 0.2 (additive — no 0.1 shape changed):
 | `@stage.PathLayer` | standalone Canvas2D path layer for chrome outside the plan |
 | `Stage`/`OverlayStage`/`Mounted::set_paths`, `set_cull` | the same calls on both runners |
 
+Unreleased (0.3) adds, also without changing any existing shape:
+
+| added | notes |
+|---|---|
+| `PathHit` + `Scene::hit_paths` | stroke hit query in screen-space tolerance; front-most first; never touches `hit_stack` |
+| `Stage`/`OverlayStage`/`Mounted::hit_paths` | the same query on both runners |
+| `Path::subpaths` / `Path::distance_to` (`geom`) | per-subpath geometry so `MoveTo` gaps are not bridged |
+| `Scene::set_group_paths` / `hit_group_paths` | named-group path ownership with inherited transform/clip/visibility/opacity and exact-owner stroke hits |
+| `Stage`/`OverlayStage`/`Mounted` group-path forwarding | the same setter and query on both runners |
+
 Still deferred:
 
 - true group compositing (offscreen layer) for opacity; the current
@@ -468,13 +679,13 @@ Still deferred:
 - keyboard focus model and multi-pointer gestures.
 
 `cmd/paths` is the paths showcase: an interactive node editor built on
-`Scene::set_paths`, `PathLayer` and opt-in culling.
+`Scene::set_paths`, `Scene::set_group_paths`, `PathLayer` and opt-in culling.
 
 `cmd/whiteboard` is the showcase demo, built on this frozen surface: items,
 selection, handles, history and persistence exercise the scene API without
 changing it.
 
-See [CHANGELOG.md](CHANGELOG.md) for the 0.2.0 feature set.
+See [CHANGELOG.md](CHANGELOG.md) for the 0.3.0 feature set.
 
 ## License
 
