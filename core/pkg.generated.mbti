@@ -44,6 +44,13 @@ pub fn PathFillStyle::approx_eq(Self, Self, eps? : Double) -> Bool
 pub fn PathFillStyle::make(color~ : String) -> Self
 
 #derive(@debug.Debug)
+pub(all) struct PathHit {
+  index : Int32
+  distance : Double
+  z : Double
+}
+
+#derive(@debug.Debug)
 pub(all) struct PathStrokeStyle {
   color : String
   line_width : Double
@@ -82,6 +89,8 @@ pub struct Scene {
 }
 pub fn Scene::camera(Self) -> @geom.Mat3
 pub fn Scene::cull_margin(Self) -> Double?
+pub fn Scene::hit_group_paths(Self, NodeId, @geom.Vec2, tolerance? : Double) -> Array[PathHit]
+pub fn Scene::hit_paths(Self, @geom.Vec2, tolerance? : Double) -> Array[PathHit]
 pub fn Scene::new(root~ : SceneNode) -> Self
 pub fn Scene::paths(Self) -> Array[ScenePath]
 pub fn Scene::plan_paint(Self, Viewport) -> PaintPlan
@@ -92,6 +101,7 @@ pub fn Scene::replace_props_many(Self, Array[(NodeId, HtmlProps)]) -> Int32
 pub fn Scene::set_camera(Self, @geom.Mat3) -> Unit
 pub fn Scene::set_cull(Self, Double?) -> Unit
 pub fn Scene::set_group_opacity(Self, NodeId, Double) -> Bool
+pub fn Scene::set_group_paths(Self, NodeId, Array[ScenePath]) -> Bool
 pub fn Scene::set_group_visible(Self, NodeId, Bool) -> Bool
 pub fn Scene::set_paths(Self, Array[ScenePath]) -> Unit
 pub fn Scene::size(Self) -> Int32

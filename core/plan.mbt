@@ -53,14 +53,14 @@ pub(all) enum PathStyle {
 }
 
 ///|
-/// A path contributed to the scene, painted alongside the root children in
-/// `z` order. `m` maps the path's local space to scene space (the camera is
-/// applied by the scheduler), matching how `HtmlProps.transform` works for
-/// elements.
+/// A path contributed to the scene by `Scene::set_paths` or
+/// `Scene::set_group_paths`, painted alongside that owner's immediate children
+/// in `z` order. `m` maps the path's local space to the owner's space; the
+/// scheduler prefixes the camera and inherited group transforms.
 ///
-/// Paths live at the root level by design: `SceneNode` is a frozen 0.1 shape,
-/// so adding a path variant would break exhaustive matches in user code. To
-/// place a path inside a group, fold the group transform into `m`.
+/// `SceneNode` remains a frozen 0.1 shape: paths are owned out-of-band rather
+/// than added as a node variant. Legacy `set_paths` entries keep camera-only
+/// coordinates, while group-owned entries inherit their owner's state.
 #derive(Debug)
 pub(all) struct ScenePath {
   z : Double

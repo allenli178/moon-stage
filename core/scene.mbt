@@ -116,6 +116,8 @@ pub struct Scene {
   priv mut drawn : Map[Int32, Unit]
   /// Root-level paths (`set_paths`), merged with the root children by `z`.
   priv mut paths : Array[ScenePath]
+  /// Paths owned by named groups, painted with that group's inherited state.
+  priv group_paths : Map[Int32, Array[ScenePath]]
   /// Viewport cull margin in CSS pixels; `None` disables culling entirely,
   /// which keeps 0.1 behaviour byte-for-byte.
   priv mut cull_margin : Double?
@@ -126,6 +128,34 @@ pub struct Scene {
   /// Viewport of the previous plan, so a resize/zoom can mark the scene dirty
   /// when culling is on (otherwise newly visible leaves stay un-drawn).
   priv mut last_viewport : Viewport?
+}
+
+///|
+fn root_group_hidden(root : SceneNode, hidden : Map[Int32, Bool]) -> Bool {
+  match root {
+    Html(..) => false
+    Group(id~, ..) | Clip(id~, ..) =>
+      match id {
+        Some(gid) => hidden.get(gid.value) == Some(true)
+        None => false
+      }
+  }
+}
+
+///|
+fn effective_group_matrix(
+  id : NodeId?,
+  base : @geom.Mat3,
+  overrides : Map[Int32, @geom.Mat3],
+) -> @geom.Mat3 {
+  match id {
+    Some(gid) =>
+      match overrides.get(gid.value) {
+        Some(overridden) => overridden
+        None => base
+      }
+    None => base
+  }
 }
 
 ///|
@@ -175,6 +205,7 @@ pub fn Scene::new(root~ : SceneNode) -> Scene {
     group_opacity: Map([]),
     drawn: Map([]),
     paths: [],
+    group_paths: Map([]),
     cull_margin: None,
     culled: Map([]),
     last_viewport: None,
@@ -309,6 +340,11 @@ pub fn Scene::props(self : Self, id : NodeId) -> HtmlProps? {
 /// transform into `ScenePath.m` to place a path inside it.
 ///
 /// Marks the scene dirty because every path contributes ops to the next plan.
+///
+/// Ownership: the **array** is copied, so a caller may reuse its buffer. Each
+/// `ScenePath` keeps the `Path` it was built with by value, and `Path.cmds` is
+/// a shared `Array` (a `pub(all)` field), so mutating a `Path` after handing it
+/// over still changes the scene. Treat paths as immutable once submitted.
 pub fn Scene::set_paths(self : Self, paths : Array[ScenePath]) -> Unit {
   // Take a copy: the scene keeps this list across frames, and callers commonly
   // build it from a reusable buffer. Aliasing would let a later mutation change
@@ -323,8 +359,46 @@ pub fn Scene::set_paths(self : Self, paths : Array[ScenePath]) -> Unit {
 
 ///|
 /// The current root-level path list.
+///
+/// Returns a **copy**: the scene owns its list, and handing out the internal
+/// array would let a caller mutate a plan that is already scheduled. This
+/// matches the ownership rule `set_paths` follows in the other direction.
 pub fn Scene::paths(self : Self) -> Array[ScenePath] {
-  self.paths
+  let out : Array[ScenePath] = []
+  for entry in self.paths {
+    out.push(entry)
+  }
+  out
+}
+
+///|
+/// Replaces the paths owned by a named group or clip. The list is copied and
+/// inherits the group's transform, clipping, visibility, and opacity. An empty
+/// list removes the group's paths. Returns false without mutation for unknown
+/// ids, element ids, and structural groups without ids.
+///
+/// Ownership follows `set_paths`: the array is copied, but each `Path` is
+/// kept by value and its `cmds` array is shared, so treat a submitted path as
+/// immutable.
+pub fn Scene::set_group_paths(
+  self : Self,
+  gid : NodeId,
+  paths : Array[ScenePath],
+) -> Bool {
+  if self.base_groups.get(gid.value) is None {
+    return false
+  }
+  if paths.length() == 0 {
+    self.group_paths.remove(gid.value)
+  } else {
+    let owned : Array[ScenePath] = []
+    for entry in paths {
+      owned.push(entry)
+    }
+    self.group_paths[gid.value] = owned
+  }
+  self.all_dirty = true
+  true
 }
 
 ///|
@@ -335,6 +409,11 @@ pub fn Scene::paths(self : Self) -> Array[ScenePath] {
 /// expanded by `margin` emits no draw op. Because such a leaf also drops out
 /// of the drawn set, the existing teardown path runs `ClearGeometry` and the
 /// hit stack forgets it — no extra bookkeeping per frame.
+///
+/// Root paths (`set_paths`) are culled as well, by their own conservative
+/// rule: the path bounds inflated by the Canvas2D miter limit, transformed by
+/// `camera × ScenePath.m`, must meet the same expanded viewport. Paths have no
+/// browser geometry, so a culled path is just an omitted op.
 ///
 /// `margin` buys hysteresis: panning by less than the margin does not flip
 /// membership, which keeps a continuous gesture from re-binding elements

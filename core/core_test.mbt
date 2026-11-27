@@ -874,3 +874,50 @@ test "set_paths copies the list instead of aliasing the caller's array" {
   paths.push(paths[0])
   assert_eq(scene.paths().length(), 1)
 }
+
+///|
+test "paths() returns a copy, so mutating it cannot change the next plan" {
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), []),
+  )
+  scene.set_paths([
+    @core.ScenePath::stroke(
+      path=@geom.Path::new()
+        .move_to({ x: 0.0, y: 0.0, })
+        .line_to({ x: 10.0, y: 0.0, }),
+      style=@core.PathStrokeStyle::make(color="#000"),
+    ),
+  ])
+  let viewport : @core.Viewport = {
+    size: { width: 100.0, height: 100.0, },
+    dpr: 1.0,
+  }
+  assert_eq(scene.plan_paint(viewport).ops.length(), 1)
+  // The getter must hand out a copy: clearing it would otherwise delete a path
+  // from a plan that is already scheduled.
+  let borrowed = scene.paths()
+  borrowed.clear()
+  assert_eq(scene.paths().length(), 1)
+  assert_eq(scene.plan_paint(viewport).ops.length(), 1)
+}
+
+///|
+test "set_paths copies the array but shares Path.cmds (documented as immutable)" {
+  let scene = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), []),
+  )
+  // Documents the boundary of the ownership guarantee: `Path` is a value type
+  // whose `cmds` array is shared, so a submitted path must be treated as
+  // immutable. Narrowing `Path.cmds` to `priv` is a breaking change deferred to
+  // a minor release; this test locks the current contract in the meantime.
+  let path = @geom.Path::new().move_to({ x: 0.0, y: 0.0, })
+  scene.set_paths([
+    @core.ScenePath::stroke(
+      path~,
+      style=@core.PathStrokeStyle::make(color="#000"),
+    ),
+  ])
+  assert_eq(scene.paths()[0].path.length(), 1)
+  path.cmds.push(@geom.LineTo(p={ x: 50.0, y: 0.0, }))
+  assert_eq(scene.paths()[0].path.length(), 2)
+}

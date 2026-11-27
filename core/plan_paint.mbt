@@ -148,6 +148,7 @@ priv struct FlattenCtx {
   node_dirty : Map[Int32, Unit]
   overrides : Map[Int32, HtmlProps]
   group_overrides : Map[Int32, @geom.Mat3]
+  group_paths : Map[Int32, Array[ScenePath]]
   hidden : Map[Int32, Bool]
   opacity : Map[Int32, Double]
   /// Filled with every id drawn by this plan.
@@ -183,6 +184,18 @@ fn group_is_hidden(id : NodeId?, ctx : FlattenCtx) -> Bool {
         None => false
       }
     None => false
+  }
+}
+
+///|
+fn owned_paths(id : NodeId?, ctx : FlattenCtx) -> Array[ScenePath] {
+  match id {
+    Some(gid) =>
+      match ctx.group_paths.get(gid.value) {
+        Some(paths) => paths
+        None => []
+      }
+    None => []
   }
 }
 
@@ -287,8 +300,13 @@ fn flatten(
       if faded {
         ops.push(PushOpacity(alpha~))
       }
-      for child in z_sorted(children, ctx.overrides) {
-        flatten(child, child_acc, ctx, ops)
+      let owned = owned_paths(id, ctx)
+      if owned.length() == 0 {
+        for child in z_sorted(children, ctx.overrides) {
+          flatten(child, child_acc, ctx, ops)
+        }
+      } else {
+        interleave(children, child_acc, owned, child_acc, ctx, ops)
       }
       if faded {
         ops.push(PopOpacity)
@@ -313,8 +331,13 @@ fn flatten(
       if faded {
         ops.push(PushOpacity(alpha~))
       }
-      for child in z_sorted(children, ctx.overrides) {
-        flatten(child, child_acc, ctx, ops)
+      let owned = owned_paths(id, ctx)
+      if owned.length() == 0 {
+        for child in z_sorted(children, ctx.overrides) {
+          flatten(child, child_acc, ctx, ops)
+        }
+      } else {
+        interleave(children, child_acc, owned, child_acc, ctx, ops)
       }
       if faded {
         ops.push(PopOpacity)
@@ -362,40 +385,34 @@ fn flatten_root(
 ) -> Unit {
   match root {
     Group(id~, m~, children~) => {
-      if group_is_hidden(id, ctx) {
+      if root_group_hidden(root, ctx.hidden) {
         return
       }
-      let m = match id {
-        Some(gid) =>
-          match ctx.group_overrides.get(gid.value) {
-            Some(overridden) => overridden
-            None => m
-          }
-        None => m
-      }
+      let m = effective_group_matrix(id, m, ctx.group_overrides)
       let base = camera.mul(m)
       let alpha = group_alpha(id, ctx)
       let faded = (alpha - 1.0).abs() > 1.0e-9
       if faded {
         ops.push(PushOpacity(alpha~))
       }
-      interleave(children, base, paths, camera, ctx, ops)
+      interleave_root(
+        children,
+        base,
+        owned_paths(id, ctx),
+        paths,
+        camera,
+        ctx,
+        ops,
+      )
       if faded {
         ops.push(PopOpacity)
       }
     }
     Clip(id~, m~, rect~, children~) => {
-      if group_is_hidden(id, ctx) {
+      if root_group_hidden(root, ctx.hidden) {
         return
       }
-      let m = match id {
-        Some(gid) =>
-          match ctx.group_overrides.get(gid.value) {
-            Some(overridden) => overridden
-            None => m
-          }
-        None => m
-      }
+      let m = effective_group_matrix(id, m, ctx.group_overrides)
       let base = camera.mul(m)
       ops.push(PushClip(m=base, rect~))
       let alpha = group_alpha(id, ctx)
@@ -403,7 +420,15 @@ fn flatten_root(
       if faded {
         ops.push(PushOpacity(alpha~))
       }
-      interleave(children, base, paths, camera, ctx, ops)
+      interleave_root(
+        children,
+        base,
+        owned_paths(id, ctx),
+        paths,
+        camera,
+        ctx,
+        ops,
+      )
       if faded {
         ops.push(PopOpacity)
       }
@@ -414,7 +439,9 @@ fn flatten_root(
       // The root leaf has no `z` of its own to interleave against, so paths
       // follow it, still in their own z order.
       for entry in paths_sorted(paths) {
-        push_path_op(entry, camera, ops)
+        if path_draw_visible(entry, camera, ctx) {
+          push_path_op(entry, camera, ops)
+        }
       }
     }
   }
@@ -445,17 +472,50 @@ fn paths_sorted(paths : Array[ScenePath]) -> Array[ScenePath] {
 }
 
 ///|
-/// Emits the root children and the path list in `z` order. Paths are not
-/// children of the root group, so `flatten` alone cannot express "grid at
-/// z=-1 below the cards": this pass merges both sequences.
+/// Whether a root path can contribute a pixel to the frame when culling is on.
 ///
-/// Tie-break at equal `z`: children keep document order and win, so an
-/// element-only scene draws in exactly the 0.1 order.
+/// Paths have no browser geometry to maintain, so a miss just drops the op:
+/// nothing to restore when the path comes back. Bounds are conservative
+/// (`Path::bounds` includes control points) and are then inflated by the
+/// Canvas2D miter limit (10 × half width = 5 × line width from a vertex), so a
+/// wide stroke whose centre line sits just outside the viewport still draws.
+/// Fill paths have no stroke outset and use the raw bounds.
+fn path_draw_visible(
+  entry : ScenePath,
+  camera : @geom.Mat3,
+  ctx : FlattenCtx,
+) -> Bool {
+  let view = match ctx.cull {
+    Some(view) => view
+    None => return true
+  }
+  let bounds = match entry.path.bounds() {
+    Some(bounds) => bounds
+    // An empty path emits no pixels; keep the op out of the culling decision
+    // so the plan shape stays identical to the no-cull case.
+    None => return true
+  }
+  let outset = match entry.style {
+    Stroke(style) => style.line_width * 5.0
+    Fill(_) => 0.0
+  }
+  let inflated = @geom.Rect::new(
+    x=bounds.x - outset,
+    y=bounds.y - outset,
+    width=bounds.width + outset * 2.0,
+    height=bounds.height + outset * 2.0,
+  )
+  inflated.transform_aabb(camera.mul(entry.m)).intersects_inclusive(view)
+}
+
+///|
+/// Emits children and group-owned paths in `z` order. At equal `z`, children
+/// keep document order and paint first; paths keep their array order.
 fn interleave(
   children : Array[SceneNode],
   base : @geom.Mat3,
   paths : Array[ScenePath],
-  camera : @geom.Mat3,
+  path_base : @geom.Mat3,
   ctx : FlattenCtx,
   ops : Array[PlanOp],
 ) -> Unit {
@@ -474,11 +534,79 @@ fn interleave(
       path_z < kid_z
     }
     if take_path {
-      push_path_op(sorted_paths[pi], camera, ops)
+      let entry = sorted_paths[pi]
+      if path_draw_visible(entry, path_base, ctx) {
+        push_path_op(entry, path_base, ops)
+      }
       pi += 1
     } else {
       flatten(kids[ki], base, ctx, ops)
       ki += 1
+    }
+  }
+}
+
+///|
+/// Root merge for children, root-owned paths, and legacy `set_paths` entries.
+/// Legacy entries keep their camera-only base; equal-z priority is children,
+/// then root-owned paths, then legacy paths.
+fn interleave_root(
+  children : Array[SceneNode],
+  base : @geom.Mat3,
+  owned : Array[ScenePath],
+  legacy : Array[ScenePath],
+  camera : @geom.Mat3,
+  ctx : FlattenCtx,
+  ops : Array[PlanOp],
+) -> Unit {
+  if owned.length() == 0 {
+    interleave(children, base, legacy, camera, ctx, ops)
+    return
+  }
+  let kids = z_sorted(children, ctx.overrides)
+  let sorted_owned = paths_sorted(owned)
+  let sorted_legacy = paths_sorted(legacy)
+  let mut ki = 0
+  let mut oi = 0
+  let mut li = 0
+  while ki < kids.length() ||
+        oi < sorted_owned.length() ||
+        li < sorted_legacy.length() {
+    let mut kind = -1
+    let mut next_z = 0.0
+    if ki < kids.length() {
+      kind = 0
+      next_z = node_z(kids[ki], ctx.overrides)
+    }
+    if oi < sorted_owned.length() {
+      let z = sorted_owned[oi].z
+      if kind < 0 || z.compare(next_z) < 0 {
+        kind = 1
+        next_z = z
+      }
+    }
+    if li < sorted_legacy.length() {
+      let z = sorted_legacy[li].z
+      if kind < 0 || z.compare(next_z) < 0 {
+        kind = 2
+        next_z = z
+      }
+    }
+    if kind == 0 {
+      flatten(kids[ki], base, ctx, ops)
+      ki += 1
+    } else if kind == 1 {
+      let entry = sorted_owned[oi]
+      if path_draw_visible(entry, base, ctx) {
+        push_path_op(entry, base, ops)
+      }
+      oi += 1
+    } else {
+      let entry = sorted_legacy[li]
+      if path_draw_visible(entry, camera, ctx) {
+        push_path_op(entry, camera, ops)
+      }
+      li += 1
     }
   }
 }
@@ -510,8 +638,9 @@ fn push_path_op(
 ///
 /// Root paths (`set_paths`) interleave with the root children by `z`. With
 /// `set_cull` enabled, leaves whose AABB misses the expanded viewport emit no
-/// ops; with it disabled (default) the output is identical to 0.1 apart from
-/// path ops, which are empty unless the caller sets paths.
+/// ops and root paths whose stroked bounds miss it emit no path op; with it
+/// disabled (default) the output is identical to 0.1 apart from path ops,
+/// which are empty unless the caller sets paths.
 pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
   let ops : Array[PlanOp] = []
   let drawn : Map[Int32, Unit] = Map([])
@@ -530,6 +659,7 @@ pub fn Scene::plan_paint(self : Self, viewport : Viewport) -> PaintPlan {
     node_dirty: self.node_dirty,
     overrides: self.props_override,
     group_overrides: self.group_override,
+    group_paths: self.group_paths,
     hidden: self.hidden_groups,
     opacity: self.group_opacity,
     drawn,
