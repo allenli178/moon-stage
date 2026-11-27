@@ -24,8 +24,22 @@ jobs:
       - name: Type check
         run: moon check --deny-warn
 
+      - name: Type check (all targets)
+        run: moon check --target all --deny-warn
+
+      - name: Formatting
+        run: moon fmt --check
+
       - name: Unit and property tests
         run: moon test
+
+      - name: Interfaces are up to date
+        run: |
+          moon info
+          if ! git diff --exit-code -- '*.mbti'; then
+            echo "::error::.mbti files are stale; run 'moon info' and commit the result"
+            exit 1
+          fi
 
       - name: Build JS demos
         run: |
