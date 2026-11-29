@@ -1,7 +1,7 @@
 # moon-stage 项目交接与开发说明（Agent Brief）
 
-最后更新：2026-11-29，对应已发布的 `0.3.0`（`moon.mod` 为 `0.3.0`，tag `v0.3.0`，
-mooncakes.io 可见）。发布前的浏览器 27/27 验收记录见 `docs/ROADMAP.md` 的 A6。0.3
+最后更新：2026-11-29，对应已发布的 `0.3.1`（`moon.mod` 为 `0.3.1`，tag `v0.3.1`，
+mooncakes.io 可见；发布包可由 tag 逐字节重建）。发布前的浏览器 27/27 验收记录见 `docs/ROADMAP.md` 的 A6。0.3
 的逐项待办见 `docs/ROADMAP.md`；0.1/0.2 的历史内容见 `CHANGELOG.md`。
 
 这份文档给后续接手项目的 agent 使用：先读它建立整体认识，再按文末的入口读代码。它描述
@@ -45,7 +45,7 @@ moon-stage 是 MoonBit 生态中的 HTML-in-Canvas 场景图库。它把真实 D
 | 项 | 值 |
 |---|---|
 | 模块名 | `allenli178/moon-stage` |
-| 版本 | `0.3.0`（已发布：`v0.3.0` tag 与 mooncakes.io 0.3.0 对应同一提交） |
+| 版本 | `0.3.1`（已发布：`v0.3.1` tag 重建出的包 sha256 与注册表一致） |
 | 上一版本 | `0.2.0`，2026-11-25（`v0.2.0`） |
 | 许可证 | Apache-2.0 |
 | 仓库 | https://github.com/allenli178/moon-stage（主；gitcode 同源镜像） |
@@ -208,7 +208,7 @@ flowchart LR
 
 ## 4. 质量与验证
 
-当前基线（2026-11-29，已发布 0.3.0 + 后续测试加固；0.2 tag 为 87 项测试）：
+当前基线（2026-11-29，0.3.1；0.2 tag 为 87 项测试）：
 
 - `moon check --deny-warn` 与 `moon check --target all --deny-warn` 通过；
 - `moon test`：168/168 通过（含 README 文档测试、`internal/run` 的 runner 纯逻辑测试，
@@ -222,6 +222,13 @@ flowchart LR
 - `e2e/local.sh`：默认命令真实跑通 27/27；浏览器缺失、端口占用、验收失败和
   成功退出的快速失败/清理行为均有实测；SIGTERM 可中断验收，挂死进程在 90 秒
   总时限后非零退出并清理；
+- 覆盖率门禁：`moon coverage analyze` + `e2e/coverage_gate.mjs` 在 CI 中执行，
+  后端无关包（`core`/`geom`/`internal`）低于 90% 或任一文件掉到 0 即失败；实测
+  93.3%（871/934 行），`core/plan.mbt` 由 48% 提升到 96%；
+- 打包可复现：`e2e/check_file_modes.mjs` 拦住不可被组/其他读取的跟踪文件，
+  CI 再验证"同一棵树连续两次 `moon package` 逐字节相同"；`v0.3.1` tag 重建出的
+  包 sha256 与注册表一致（0.3.0 曾因本机 umask 导致仓库根 4 个文件是 0600，
+  内容相同但归档不逐字节一致）；
 - `SIMULATE_NO_CANVAS=1`：8 项常驻检查通过、19 项 Canvas 条件检查按预期跳过、0 失败；
 - 不变量矩阵 I1–I28（计划确定性、矩阵性质、命中栈、浏览器几何对拍、旋转、裁剪、
   相机、组、可见性、透明度、白板、路径、剔除、overlay 路径带、节点拖拽重连边、
