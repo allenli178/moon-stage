@@ -58,6 +58,19 @@ jobs:
           moon coverage report -f summary --source-paths . > coverage-summary.txt
           node e2e/coverage_gate.mjs coverage-summary.txt 90
 
+      - name: Packaging is reproducible
+        run: |
+          node e2e/check_file_modes.mjs
+          moon package
+          cp _build/publish/allenli178-moon-stage-*.zip packaged-first.zip
+          rm -rf _build/publish
+          moon package
+          if ! cmp -s packaged-first.zip _build/publish/allenli178-moon-stage-*.zip; then
+            echo "::error::two clean packages of the same tree differ; the archive is not reproducible"
+            exit 1
+          fi
+          echo "ok: repackaging the same tree is byte-identical"
+
       - name: Serve demos
         run: python3 -m http.server 8765 --bind 127.0.0.1 >ci-http.log 2>&1 &
 

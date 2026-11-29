@@ -208,10 +208,11 @@ flowchart LR
 
 ## 4. 质量与验证
 
-当前基线（2026-11-26，0.3 工作树，本机 Edge 158 复跑；0.2 tag 为 87 项测试）：
+当前基线（2026-11-29，已发布 0.3.0 + 后续测试加固；0.2 tag 为 87 项测试）：
 
 - `moon check --deny-warn` 与 `moon check --target all --deny-warn` 通过；
-- `moon test`：151/151 通过（含 README 文档测试与 `internal/run` 的 runner 纯逻辑测试）；
+- `moon test`：168/168 通过（含 README 文档测试、`internal/run` 的 runner 纯逻辑测试，
+  以及 `core/plan_op_test.mbt` 对 `PlanOp::approx_eq` 各分支的逐字段断言）；
 - `moon fmt --check` 通过；
 - `moon info` 后 `.mbti` 仅包含路径命中、组路径与 runner 透传等预期新增；
 - 9 个示例 `--target js` 构建通过；
@@ -342,7 +343,7 @@ moon build --target js cmd/kanban
 | P2（已完成） | `e2e/local.sh`：自动探测 Chrome/Edge、起服务、跑完清理 | 本机只有 Edge，且需要 `--no-sandbox`；手拼参数容易出错 | `e2e` | 默认命令 27/27；端口冲突快速失败；成功/失败均释放进程与临时文件 |
 
 T1–T6 已完成，内容已从 `Unreleased` 归位到 `CHANGELOG.md` 的 `0.3.0` 段；当前测试
-151 项。0.3 收尾的发布检查项（含浏览器验收门禁 A6）见 `docs/ROADMAP.md`。组路径空列表走
+168 项。0.3 收尾的发布检查项（含浏览器验收门禁 A6）见 `docs/ROADMAP.md`。组路径空列表走
 原计划快速路径，同源码 release A/B 未见无组路径场景的有意义回退（10k 剔除场景 plan
 中位数均为 1.20 ms）。
 

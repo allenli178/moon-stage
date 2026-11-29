@@ -467,7 +467,7 @@ token (the trial covers Chrome ≤ 154). Serve over http.
 
 | # | invariant | where |
 |---|---|---|
-| I1 | plan == hand derivation; deterministic | pure MoonBit, 151 tests |
+| I1 | plan == hand derivation; deterministic | pure MoonBit, 168 tests |
 | I2 | Mat3 associativity / identity / inverse roundtrip / affine interpolation | pure MoonBit |
 | I3 | hit stack follows draw order; `preserveHitTestOrder` keeps an existing slot (pure model + tests) | pure MoonBit |
 | I4 | browser `getElementTransform` == derived CSS transform (11/11 nodes: 8 cards + 3 column headers) | headless Chrome 158 (`kanban/?selftest=1`) |
@@ -520,8 +520,27 @@ To drive `e2e/accept.mjs` directly, serve the repo and open a Chrome/Edge CDP
 port yourself (Node ≥ 22 provides WebSocket). It skips canvas checks when
 `drawElementImage` is missing and always exercises the overlay runner. Set
 `REQUIRE_CANVAS=1` to make that absence fail, or `SIMULATE_NO_CANVAS=1` to test
-the fallback on a capable browser. `.github/workflows/ci.yml` is unchanged and
-runs its explicit build/setup plus this suite on every push/PR.
+the fallback on a capable browser. `.github/workflows/ci.yml` runs its explicit
+build/setup plus this suite on every push/PR.
+
+### Coverage gate
+
+CI does not assume the suite still covers what it used to. Alongside
+`moon test` it runs `moon coverage analyze` and pipes the summary through
+`e2e/coverage_gate.mjs`, which fails the build below 90% on the
+backend-agnostic packages (`core`, `geom`, `internal`) or when any of them
+drops to zero coverage:
+
+```bash
+moon coverage analyze
+moon coverage report -f summary --source-paths . > coverage-summary.txt
+node e2e/coverage_gate.mjs coverage-summary.txt 90
+```
+
+Current pure-package coverage is 93.3% (871/934 lines). The js-only runners
+(`stage`, `fallback`, `driver`) and the `cmd/*` demos read 0% in that report by
+design: they need a browser, and the 27-check acceptance matrix is what covers
+them.
 
 Benchmark (real-clock, CDP; initial headless-Edge run, then re-run on
 Chrome 158 / macOS): 1000 cards = 0.8 / 0.86 ms per frame (1000

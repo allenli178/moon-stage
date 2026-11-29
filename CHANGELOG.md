@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.3.1 — 2026-11-29
+
+Patch release: test strengthening, a coverage gate in CI, and a packaging fix.
+No public API change — the `.mbti` diff against 0.3.0 is empty.
+
+### Fixed
+
+- The published 0.3.0 archive carried mode 0600 on four files
+  (`cmd/paths/moon.pkg`, `cmd/paths/index.html`, `driver/canvas_path.mbt`,
+  `stage/path_layer.mbt`) because they were packed from a tree with a
+  restrictive local umask, while git records them as 100644. All 113 entries
+  matched 0.3.0 byte for byte in content, so this changes nothing when the
+  package is consumed, but it meant "rebuild from the tag" and "download from
+  the registry" did not produce identical archives. File modes are normalized
+  before packing, so `git checkout v0.3.1 && moon package` now reproduces the
+  registry archive bit for bit. 0.3.0 stays published and usable.
+
+### Changed
+
+- Test suite 151 → 168. `PlanOp::approx_eq` — the assertion primitive every
+  plan test in `core` is written against — had only its `DrawElement` arm
+  executed, so a comparison bug in any other arm would have made unrelated
+  tests pass for the wrong reason. All arms are now covered field by field and
+  the no-op cases are asserted unequal; the same for `Path::approx_eq`.
+  Verified by mutation (ignoring alpha, transformed size height,
+  `preserve_hit_order`, or the dash pattern each turns the suite red).
+- Previously untested public APIs now have tests: `geom.Size::new` /
+  `approx_eq`, `Rect::to_fixed_array`, `Rect`/`Mat3::opt_approx_eq`,
+  `Vec2::new`, `PathBuilder::arc`/`circle`, `Path::transformed`'s arc radius,
+  `PaintPlan::draw_order`. No API change: the `.mbti` diff is empty.
+- CI measures coverage instead of assuming it: `moon coverage analyze` plus
+  `e2e/coverage_gate.mjs`, which fails below 90% on the backend-agnostic
+  packages or when any of them drops to zero. Pure-package coverage is 93.3%
+  (871/934 lines); `core/plan.mbt` went from 48% to 96%.
+- `moon.mod` `repository` now names the canonical GitHub repository; gitcode
+  is the mirror.
+
 ## 0.3.0 — 2026-11-27
 
 ### Added
