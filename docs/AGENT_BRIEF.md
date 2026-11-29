@@ -1,7 +1,7 @@
 # moon-stage 项目交接与开发说明（Agent Brief）
 
-最后更新：2026-11-27，对应 `0.3` 工作树（`moon.mod` 已是 `0.3.0`，CHANGELOG 已归位；
-**尚未打 tag**——按 `docs/ROADMAP.md` 的 A6，必须先通过真实浏览器的 27/27 验收）。0.3
+最后更新：2026-11-29，对应已发布的 `0.3.0`（`moon.mod` 为 `0.3.0`，tag `v0.3.0`，
+mooncakes.io 可见）。发布前的浏览器 27/27 验收记录见 `docs/ROADMAP.md` 的 A6。0.3
 的逐项待办见 `docs/ROADMAP.md`；0.1/0.2 的历史内容见 `CHANGELOG.md`。
 
 这份文档给后续接手项目的 agent 使用：先读它建立整体认识，再按文末的入口读代码。它描述
@@ -45,10 +45,10 @@ moon-stage 是 MoonBit 生态中的 HTML-in-Canvas 场景图库。它把真实 D
 | 项 | 值 |
 |---|---|
 | 模块名 | `allenli178/moon-stage` |
-| 版本 | `0.3.0`（工作树已就绪，**待发布**：A6 浏览器验收通过后才打 `v0.3.0`） |
+| 版本 | `0.3.0`（已发布：`v0.3.0` tag 与 mooncakes.io 0.3.0 对应同一提交） |
 | 上一版本 | `0.2.0`，2026-11-25（`v0.2.0`） |
 | 许可证 | Apache-2.0 |
-| 仓库 | https://gitcode.com/allenli178/moon-stage |
+| 仓库 | https://github.com/allenli178/moon-stage（主；gitcode 同源镜像） |
 | 注册表 | https://mooncakes.io/docs/allenli178/moon-stage |
 | 首选目标 | `js`（`driver` / `stage` / `fallback` 仅支持 js） |
 | 后端无关包 | `geom`、`core`（可在 wasm-gc / native 编译） |

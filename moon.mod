@@ -15,7 +15,7 @@ version = "0.3.0"
 
 readme = "README.mbt.md"
 
-repository = "https://gitcode.com/allenli178/moon-stage"
+repository = "https://github.com/allenli178/moon-stage"
 
 license = "Apache-2.0"
 
