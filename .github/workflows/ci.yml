@@ -52,6 +52,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Coverage gate (pure packages)
+        run: |
+          moon coverage analyze
+          moon coverage report -f summary --source-paths . > coverage-summary.txt
+          node e2e/coverage_gate.mjs coverage-summary.txt 90
+
       - name: Serve demos
         run: python3 -m http.server 8765 --bind 127.0.0.1 >ci-http.log 2>&1 &
 

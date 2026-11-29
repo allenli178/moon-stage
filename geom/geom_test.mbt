@@ -203,3 +203,55 @@ test "intersects_inclusive counts touching edges and zero-area rects" {
   let before = @geom.Rect::new(x=-10.0, y=-10.0, width=10.0, height=10.0)
   assert_true(a.intersects_inclusive(before))
 }
+
+///|
+test "Size::new and approx_eq honour eps" {
+  let s = @geom.Size::new(width=200.0, height=80.0)
+  assert_eq(s.width, 200.0)
+  assert_eq(s.height, 80.0)
+  assert_true(s.approx_eq(@geom.Size::new(width=200.0, height=80.0)))
+  // Within the default eps (1e-9): equal, but not bit-identical.
+  assert_true(s.approx_eq(@geom.Size::new(width=200.0 + 1.0e-12, height=80.0)))
+  // A difference larger than eps is a different size...
+  assert_false(s.approx_eq(@geom.Size::new(width=200.0, height=80.5)))
+  // ...unless the caller widens eps.
+  assert_true(s.approx_eq(@geom.Size::new(width=200.0, height=80.5), eps=1.0))
+  // Height alone is enough to separate two sizes.
+  assert_false(s.approx_eq(@geom.Size::new(width=200.0, height=80.0 + 1.0e-6)))
+}
+
+///|
+test "Rect::to_fixed_array emits DOMRectInit order" {
+  let arr = @geom.Rect::new(x=1.5, y=-2.0, width=30.0, height=40.0).to_fixed_array()
+  assert_eq(arr.length(), 4)
+  assert_eq(arr[0], 1.5)
+  assert_eq(arr[1], -2.0)
+  assert_eq(arr[2], 30.0)
+  assert_eq(arr[3], 40.0)
+}
+
+///|
+test "opt_approx_eq distinguishes None, Some and mismatched presence" {
+  let r = @geom.Rect::new(x=0.0, y=0.0, width=10.0, height=20.0)
+  let same = @geom.Rect::new(x=0.0, y=0.0, width=10.0, height=20.0)
+  assert_true(@geom.Rect::opt_approx_eq(Some(r), Some(same)))
+  assert_true(@geom.Rect::opt_approx_eq(None, None))
+  // Presence must match: a rect is never equal to its absence.
+  assert_false(@geom.Rect::opt_approx_eq(Some(r), None))
+  assert_false(@geom.Rect::opt_approx_eq(None, Some(r)))
+  // Both present but different values.
+  let moved = @geom.Rect::new(x=1.0, y=0.0, width=10.0, height=20.0)
+  assert_false(@geom.Rect::opt_approx_eq(Some(r), Some(moved)))
+  // eps applies through the optional wrapper.
+  let nudged = @geom.Rect::new(x=0.0, y=0.0, width=10.0, height=20.5)
+  assert_false(@geom.Rect::opt_approx_eq(Some(r), Some(nudged)))
+  assert_true(@geom.Rect::opt_approx_eq(Some(r), Some(nudged), eps=1.0))
+
+  let m = @geom.Mat3::translate(3.0, 4.0)
+  assert_true(@geom.Mat3::opt_approx_eq(Some(m), Some(m)))
+  assert_true(@geom.Mat3::opt_approx_eq(None, None))
+  assert_false(@geom.Mat3::opt_approx_eq(Some(m), None))
+  assert_false(@geom.Mat3::opt_approx_eq(None, Some(m)))
+  let other = @geom.Mat3::translate(3.0, 9.0)
+  assert_false(@geom.Mat3::opt_approx_eq(Some(m), Some(other)))
+}

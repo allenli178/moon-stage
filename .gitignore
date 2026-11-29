@@ -18,3 +18,5 @@ cmd/whiteboard/whiteboard.js
 cmd/paths/paths.js
 ci-chrome.log
 ci-http.log
+coverage-summary.txt
+.uncovered.log

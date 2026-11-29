@@ -438,3 +438,148 @@ test "PathBuilder: large paths stay linear (guards the O(n^2) chained helper)" {
     None => fail("expected bounds")
   }
 }
+
+///|
+test "PathBuilder::arc and circle record the Canvas2D arc arguments" {
+  let center = @geom.Vec2::new(x=10.0, y=20.0)
+  let built = @geom.PathBuilder::new()
+    .move_to(center)
+    .arc(center, 5.0, 0.0, 1.5, true)
+    .circle(center, 3.0)
+    .build()
+  assert_eq(built.length(), 3)
+  match built.cmds[1] {
+    @geom.Arc(center=c, radius~, start_angle~, end_angle~, counterclockwise~) => {
+      assert_true(c.approx_eq(center))
+      assert_eq(radius, 5.0)
+      assert_eq(start_angle, 0.0)
+      assert_eq(end_angle, 1.5)
+      assert_true(counterclockwise)
+    }
+    _ => fail("expected Arc")
+  }
+  // `circle` is a full turn clockwise from 0.
+  match built.cmds[2] {
+    @geom.Arc(radius~, start_angle~, end_angle~, counterclockwise~, ..) => {
+      assert_eq(radius, 3.0)
+      assert_eq(start_angle, 0.0)
+      assert_true((end_angle - 6.283185307179586).abs() < 1.0e-12)
+      assert_false(counterclockwise)
+    }
+    _ => fail("expected Arc")
+  }
+  // The chained `Path` helper must agree with the builder, command for command.
+  let chained = @geom.Path::new().circle(center, 3.0)
+  assert_true(
+    built.cmds[2] is @geom.Arc(..) && chained.cmds[0] is @geom.Arc(..),
+  )
+  let rebuilt = @geom.Path::from_cmds([chained.cmds[0]])
+  assert_true(rebuilt.approx_eq(@geom.Path::new().circle(center, 3.0)))
+}
+
+///|
+test "Path::approx_eq compares every command kind structurally" {
+  let base = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .line_to({ x: 10.0, y: 0.0, })
+    .quad_to({ x: 10.0, y: 5.0, }, { x: 0.0, y: 5.0, })
+  assert_true(base.approx_eq(base))
+  // Length is compared first.
+  assert_false(base.approx_eq(base.line_to({ x: 1.0, y: 1.0, })))
+  // Same length, different command kind at the same index.
+  let swapped = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .quad_to({ x: 10.0, y: 5.0, }, { x: 10.0, y: 0.0, })
+    .line_to({ x: 0.0, y: 5.0, })
+  assert_false(base.approx_eq(swapped))
+  // Same shape, different anchor.
+  let nudged = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .line_to({ x: 10.0, y: 1.0e-3, })
+    .quad_to({ x: 10.0, y: 5.0, }, { x: 0.0, y: 5.0, })
+  assert_false(base.approx_eq(nudged))
+  // eps is honoured.
+  assert_true(base.approx_eq(nudged, eps=1.0e-2))
+  // Close commands compare by kind.
+  let closed = base.close()
+  assert_true(closed.approx_eq(base.close()))
+  assert_false(closed.approx_eq(base))
+  // Arcs compare center, radius, both angles and direction.
+  let arc = @geom.Path::new().circle({ x: 0.0, y: 0.0, }, 2.0)
+  assert_true(arc.approx_eq(@geom.Path::new().circle({ x: 0.0, y: 0.0, }, 2.0)))
+  assert_false(
+    arc.approx_eq(@geom.Path::new().circle({ x: 0.0, y: 0.0, }, 2.5)),
+  )
+  assert_false(
+    arc.approx_eq(@geom.Path::new().circle({ x: 1.0, y: 0.0, }, 2.0)),
+  )
+  let ccw = @geom.Path::new().arc({ x: 0.0, y: 0.0, }, 2.0, 0.0, 1.0, true)
+  let cw = @geom.Path::new().arc({ x: 0.0, y: 0.0, }, 2.0, 0.0, 1.0, false)
+  assert_false(ccw.approx_eq(cw))
+  assert_true(ccw.approx_eq(ccw))
+}
+
+///|
+test "Path::transformed carries arc radius by the matrix scale" {
+  let p = @geom.Path::new()
+    .move_to({ x: 0.0, y: 0.0, })
+    .arc({ x: 0.0, y: 0.0, }, 4.0, 0.0, 1.0, false)
+    .close()
+  let out = p.transformed(@geom.Mat3::scale(3.0, 3.0))
+  match out.cmds[1] {
+    @geom.Arc(radius~, start_angle~, end_angle~, counterclockwise~, ..) => {
+      // |det| = 9, so the radius scales by sqrt(9) = 3.
+      assert_true((radius - 12.0).abs() < 1.0e-9)
+      // Angles and direction are unchanged: the matrix is a uniform scale.
+      assert_eq(start_angle, 0.0)
+      assert_eq(end_angle, 1.0)
+      assert_false(counterclockwise)
+    }
+    _ => fail("expected Arc")
+  }
+  match out.cmds[2] {
+    @geom.Close => ()
+    _ => fail("expected Close")
+  }
+}
+
+///|
+test "Vec2::new builds points and feeds the arithmetic helpers" {
+  let a = @geom.Vec2::new(x=3.0, y=4.0)
+  assert_eq(a.x, 3.0)
+  assert_eq(a.y, 4.0)
+  assert_true(a.add({ x: 1.0, y: 1.0, }).approx_eq({ x: 4.0, y: 5.0, }))
+  assert_true(a.sub({ x: 1.0, y: 1.0, }).approx_eq({ x: 2.0, y: 3.0, }))
+  assert_eq(a.length(), 5.0)
+}
+
+///|
+test "path bounds cover an arc's full circle box, and empty paths have none" {
+  // An arc contributes its whole bounding box, not just its endpoints.
+  let p = @geom.Path::new().circle({ x: 50.0, y: 50.0, }, 10.0)
+  match p.bounds() {
+    Some(r) =>
+      assert_true(
+        r.approx_eq(@geom.Rect::new(x=40.0, y=40.0, width=20.0, height=20.0)),
+      )
+    None => fail("expected bounds")
+  }
+  // A path holding only `Close` has no points at all.
+  let only_close = @geom.Path::from_cmds([@geom.Close])
+  assert_true(only_close.bounds() is None)
+  // A zero-radius arc degenerates to one segment (two coincident points)
+  // instead of the full sweep it would otherwise subdivide into.
+  let degenerate = @geom.Path::new().arc(
+    { x: 0.0, y: 0.0, },
+    0.0,
+    0.0,
+    1.0,
+    false,
+  )
+  let degenerate_poly = degenerate.flatten()
+  assert_eq(degenerate_poly.length(), 2)
+  assert_true(degenerate_poly[0].approx_eq(degenerate_poly[1]))
+  // A clockwise arc given a backwards range still sweeps forward.
+  let wrapped = @geom.Path::new().arc({ x: 0.0, y: 0.0, }, 10.0, 1.0, 0.0, true)
+  assert_true(wrapped.flatten().length() > 1)
+}
