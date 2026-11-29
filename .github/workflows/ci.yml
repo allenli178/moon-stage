@@ -61,11 +61,16 @@ jobs:
       - name: Packaging is reproducible
         run: |
           node e2e/check_file_modes.mjs
+          # Keep the first archive OUTSIDE the repo: `moon package` packs
+          # untracked-but-present files, so a copy left in the worktree would
+          # land in the second archive and make the comparison fail for a reason
+          # that has nothing to do with reproducibility.
+          first="${RUNNER_TEMP:-/tmp}/moon-stage-first.zip"
           moon package
-          cp _build/publish/allenli178-moon-stage-*.zip packaged-first.zip
+          cp _build/publish/allenli178-moon-stage-*.zip "$first"
           rm -rf _build/publish
           moon package
-          if ! cmp -s packaged-first.zip _build/publish/allenli178-moon-stage-*.zip; then
+          if ! cmp -s "$first" _build/publish/allenli178-moon-stage-*.zip; then
             echo "::error::two clean packages of the same tree differ; the archive is not reproducible"
             exit 1
           fi
