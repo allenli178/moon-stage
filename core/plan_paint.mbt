@@ -200,6 +200,19 @@ fn owned_paths(id : NodeId?, ctx : FlattenCtx) -> Array[ScenePath] {
 }
 
 ///|
+/// Whether `m` may use the plain destination-rect (AABB) fast path.
+///
+/// `is_axis_aligned` only rules out rotation and shear; a mirror
+/// (`scale(-1, 1)` / `scale(1, -1)`) and a 180° rotation also have
+/// `b ≈ c ≈ 0` but reflect the element, and their AABB equals the
+/// untransformed rect. Drawing those through `DrawElement` would silently
+/// drop the flip, so the scale factors must be non-negative. Degenerate
+/// (zero-scale) transforms keep the AABB path: they paint nothing either way.
+fn can_draw_as_aabb(m : @geom.Mat3) -> Bool {
+  m.is_axis_aligned() && m.a >= 0.0 && m.d >= 0.0
+}
+
+///|
 /// Flattens `node` into paint ops under the accumulated CSS-space transform
 /// `acc`. Destination rects are computed in canvas grid (device pixel)
 /// coordinates by scaling the CSS-space AABB with `dpr`; `canvasTransform`
@@ -260,7 +273,7 @@ fn flatten(
         )
       }
       ctx.drawn[id.value] = ()
-      if m.is_axis_aligned() {
+      if can_draw_as_aabb(m) {
         ops.push(
           DrawElement(
             id~,
@@ -270,8 +283,9 @@ fn flatten(
           ),
         )
       } else {
-        // Rotation/shear: the AABB would stretch the snapshot, so hand the
-        // full matrix to the renderer and draw in the element's own space.
+        // Rotation/shear/mirror: the AABB cannot express the orientation, so
+        // hand the full matrix to the renderer and draw in the element's own
+        // space.
         ops.push(
           DrawElementTransformed(
             id~,

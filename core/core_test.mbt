@@ -202,6 +202,55 @@ test "plan_paint: rotated node emits the full matrix, not a stretched AABB" {
 }
 
 ///|
+test "plan_paint: mirror and 180 degree rotation keep the full matrix" {
+  let viewport : @core.Viewport = {
+    size: { width: 400.0, height: 300.0, },
+    dpr: 1.0,
+  }
+  let size : @geom.Size = { width: 100.0, height: 50.0, }
+  let center : @geom.Vec2 = { x: 50.0, y: 25.0, }
+  let identity_builder = @core.SceneBuilder::new()
+  let identity_card = identity_builder.html(@core.HtmlProps::make(size~))
+  let identity_plan = @core.Scene::new(
+    root=@core.SceneBuilder::group(@geom.Mat3::identity(), [identity_card]),
+  ).plan_paint(viewport)
+  let cases : Array[(@geom.Mat3, String)] = [
+    (
+      @geom.Mat3::around_point(center, @geom.Mat3::scale(-1.0, 1.0)),
+      "horizontal mirror",
+    ),
+    (
+      @geom.Mat3::around_point(center, @geom.Mat3::scale(1.0, -1.0)),
+      "vertical mirror",
+    ),
+    (
+      @geom.Mat3::around_point(center, @geom.Mat3::rotate(3.141592653589793)),
+      "180 degree rotation",
+    ),
+  ]
+  for entry in cases {
+    let expected = entry.0
+    let label = entry.1
+    let builder = @core.SceneBuilder::new()
+    let card = builder.html(@core.HtmlProps::make(size~))
+    let plan = @core.Scene::new(
+      root=@core.SceneBuilder::group(expected, [card]),
+    ).plan_paint(viewport)
+    match plan.ops[0] {
+      @core.DrawElementTransformed(m~, size=planned, ..) => {
+        assert_true(m.approx_eq(expected))
+        assert_eq(planned.width, 100.0)
+        assert_eq(planned.height, 50.0)
+      }
+      _ => fail("expected DrawElementTransformed for " + label)
+    }
+    // Regression: a reflected/180-degree plan must not be interchangeable
+    // with the untransformed plan (their AABBs are identical).
+    assert_false(plan.approx_eq(identity_plan))
+  }
+}
+
+///|
 test "Scene::replace_props_many applies a batch and ignores unknown ids" {
   let builder = @core.SceneBuilder::new()
   let a = builder.html(
